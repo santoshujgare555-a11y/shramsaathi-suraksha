@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="mr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>श्रमसाथी सुरक्षा (S.S.S.) | कामगार हक्क व महिला सुरक्षा मंच</title>
+  <meta name="description" content="SHRAMSAATHI SURAKSHA (S.S.S.) — कामाचा सन्मान, सुरक्षिततेची हमी, हक्काचा न्याय! संपूर्ण महाराष्ट्र व भारतासाठी मराठी, हिन्दी आणि English भाषेतील कामगार हक्क व महिला सुरक्षा मंच." />
+  <meta name="theme-color" content="#0F2942" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./assets/logo.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand" id="brandHomeBtn" role="button" tabindex="0">
+        <img src="./assets/logo.svg" alt="श्रमसाथी सुरक्षा लोगो" class="brand-logo" />
+        <div>
+          <div class="brand-title"><span id="hdrBrandTitle">श्रमसाथी सुरक्षा</span> <span class="tm">S.S.S.</span></div>
+          <div class="brand-sub" id="hdrBrandSub">कामगार हक्क व महिला सुरक्षा मंच</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <div class="geo-lang-bar">
+          <select id="stateSelector" class="top-select" aria-label="राज्य निवडा"></select>
+          <select id="langSelector" class="top-select" aria-label="भाषा निवडा">
+            <option value="mr">मराठी</option>
+            <option value="hi">हिन्दी</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+        <button class="btn btn-sm btn-outline-light" id="assistantBtn" type="button">💬 श्रमसाथी सहाय्यक</button>
+        <button class="btn-sos-mini" id="topSosBtn" type="button">SOS मदत</button>
+      </div>
+    </div>
+    <nav class="desktop-nav" id="desktopNav" aria-label="मुख्य विभाग">
+      <button class="nav-btn active" data-tab="home" type="button">होम</button>
+      <button class="nav-btn" data-tab="jobs" type="button">रोजगार व शोध</button>
+      <button class="nav-btn" data-tab="register" type="button">नोंदणी केंद्र</button>
+      <button class="nav-btn" data-tab="agreements" type="button">डिजिटल करार व वेतन</button>
+      <button class="nav-btn" data-tab="safety" type="button">महिला सुरक्षा</button>
+      <button class="nav-btn" data-tab="grievance" type="button">तक्रार व कायदा</button>
+      <button class="nav-btn" data-tab="admin" type="button">प्रशासन व प्रकल्प</button>
+    </nav>
+  </header>
+
+  <main class="container" id="appRoot">
+    <!-- Rendered dynamically by js/app.js -->
+  </main>
+
+  <nav class="mobile-nav" id="mobileNav" aria-label="मोबाईल मेनू">
+    <button class="mnav-btn active" data-tab="home" type="button">
+      <span class="mnav-ico">🏠</span><span class="mnav-lbl">होम</span>
+    </button>
+    <button class="mnav-btn" data-tab="jobs" type="button">
+      <span class="mnav-ico">💼</span><span class="mnav-lbl">रोजगार</span>
+    </button>
+    <button class="mnav-btn" data-tab="register" type="button">
+      <span class="mnav-ico">📝</span><span class="mnav-lbl">नोंदणी</span>
+    </button>
+    <button class="mnav-btn" data-tab="agreements" type="button">
+      <span class="mnav-ico">📄</span><span class="mnav-lbl">करार</span>
+    </button>
+    <button class="mnav-btn" data-tab="safety" type="button">
+      <span class="mnav-ico">🛡️</span><span class="mnav-lbl">सुरक्षा</span>
+    </button>
+    <button class="mnav-btn" data-tab="grievance" type="button">
+      <span class="mnav-ico">⚖️</span><span class="mnav-lbl">तक्रार</span>
+    </button>
+    <button class="mnav-btn" data-tab="admin" type="button">
+      <span class="mnav-ico">🏛️</span><span class="mnav-lbl">प्रशासन</span>
+    </button>
+  </nav>
+
+  <!-- In-page Modal -->
+  <div class="modal-backdrop hidden" id="appModal" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="modalTitle">माहिती</h3>
+        <button class="modal-close" id="modalCloseBtn" type="button" aria-label="बंद करा">✕</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

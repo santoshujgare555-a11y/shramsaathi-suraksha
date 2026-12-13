@@ -1,0 +1,18 @@
+{
+  "name": "श्रमसाथी सुरक्षा (ShramSaathi Suraksha - S.S.S.) | कामगार हक्क व महिला सुरक्षा मंच",
+  "short_name": "श्रमसाथी सुरक्षा",
+  "description": "कामाचा सन्मान, सुरक्षिततेची हमी, हक्काचा न्याय! — कामगार व मालक दोघांसाठी पारदर्शक, सुरक्षित व कायदेशीर डिजिटल व्यासपीठ.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#FFFBF5",
+  "theme_color": "#0F2942",
+  "lang": "mr",
+  "icons": [
+    {
+      "src": "./assets/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

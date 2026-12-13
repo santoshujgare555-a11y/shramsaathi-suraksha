@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" role="img" aria-label="ShramSaathi Suraksha Logo">
+  <rect width="120" height="120" rx="24" fill="#ffffff"/>
+  <!-- Left worker with cap -->
+  <circle cx="31" cy="41" r="7" fill="#0F2942"/>
+  <path d="M23 36 L39 36 C37 30 25 30 23 36 Z" fill="#1E3A5F"/>
+  <path d="M18 68 C18 55 24 51 31 51 C38 51 44 55 44 68 Z" fill="#1E3A5F"/>
+  <!-- Right woman worker -->
+  <circle cx="89" cy="40" r="7.5" fill="#0F2942"/>
+  <path d="M76 68 C76 55 82 51 89 51 C96 51 102 55 102 68 Z" fill="#1E3A5F"/>
+  <!-- Center engineer/worker with safety helmet -->
+  <circle cx="60" cy="34" r="10" fill="#0F2942"/>
+  <path d="M48 31 C49 20 71 20 72 31 Z" fill="#0F2942"/>
+  <rect x="46" y="29" width="28" height="3.5" rx="1.5" fill="#F97316"/>
+  <path d="M39 70 C39 52 49 47 60 47 C71 47 81 52 81 70 Z" fill="#0F2942"/>
+  <!-- Saffron Swoop -->
+  <path d="M14 75 Q60 95 106 62 Q78 86 14 82 Z" fill="#F97316"/>
+  <!-- Protective Green Check Shield -->
+  <path d="M60 44 L76 51 V65 C76 76 68 83 60 87 C52 83 44 76 44 65 V51 Z" fill="#16A34A" stroke="#ffffff" stroke-width="3"/>
+  <path d="M52 65 L58 71 L69 59" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- S.S.S. tag -->
+  <text x="60" y="106" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" font-weight="800" fill="#0F2942">S.S.S.</text>
+</svg>
