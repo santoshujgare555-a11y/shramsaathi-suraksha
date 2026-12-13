@@ -9,6 +9,12 @@
   "lang": "mr",
   "icons": [
     {
+      "src": "./assets/app-logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any"
+    },
+    {
       "src": "./assets/logo.svg",
       "sizes": "any",
       "type": "image/svg+xml",
