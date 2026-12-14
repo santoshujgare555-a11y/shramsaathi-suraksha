@@ -56,45 +56,49 @@ body {
 .topbar-inner {
   max-width: 1120px;
   margin: 0 auto;
-  padding: 10px 14px;
+  padding: 8px 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   cursor: pointer;
+  min-width: 0;
 }
 
 .brand-logo {
-  width: 46px;
-  height: 46px;
+  width: 42px;
+  height: 42px;
   border-radius: 10px;
   background: #fff;
   padding: 2px;
   object-fit: contain;
+  flex-shrink: 0;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
 }
 
 .brand-title {
-  font-size: 1.2rem;
+  font-size: 1.05rem;
   font-weight: 800;
   letter-spacing: 0.2px;
   color: #fff;
+  line-height: 1.2;
 }
 
 .brand-title .tm {
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   vertical-align: super;
   color: var(--gold);
 }
 
 .brand-sub {
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   color: #FDE68A;
   font-weight: 600;
 }
@@ -105,12 +109,14 @@ body {
   gap: 6px;
   flex-wrap: wrap;
   justify-content: flex-end;
+  max-width: 100%;
 }
 
 .geo-lang-bar {
   display: flex;
   align-items: center;
   gap: 5px;
+  flex-wrap: wrap;
 }
 
 .top-select {
@@ -118,11 +124,11 @@ body {
   color: #fff;
   border: 1px solid rgba(255, 255, 255, 0.35);
   border-radius: 8px;
-  padding: 5px 7px;
-  font-size: 0.78rem;
+  padding: 5px 6px;
+  font-size: 0.75rem;
   font-weight: 700;
   cursor: pointer;
-  max-width: 145px;
+  max-width: 126px;
 }
 
 .top-select option {
@@ -789,22 +795,166 @@ th {
   border-left-color: var(--red);
 }
 
-/* Digital ID Card & Assistant */
-.sss-id-card {
-  background: linear-gradient(135deg, #0F2942, #1E3A5F);
-  color: #fff;
-  border-radius: 14px;
-  padding: 16px;
-  border: 2px solid var(--gold);
+/* Visiting-Card Digital ID & Inline OTP */
+.otp-inline-banner {
+  margin-top: 8px;
+  background: #DCFCE7;
+  border: 1.5px solid #16A34A;
+  color: #14532D;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 0.85rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
-.sss-id-head {
+.photo-upload-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: #F8FAFC;
+  border: 1.5px dashed #94A3B8;
+  border-radius: 10px;
+  padding: 10px;
+}
+
+.photo-thumb-preview {
+  width: 64px;
+  height: 64px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 2px solid var(--navy);
+  background: #E2E8F0;
+}
+
+.visiting-id-card {
+  background: linear-gradient(135deg, #091B2C 0%, #0F2942 58%, #1E3A5F 100%);
+  color: #fff;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 2px solid #FACC15;
+  box-shadow: 0 14px 30px rgba(9, 27, 44, 0.35);
+  position: relative;
+}
+
+.visiting-id-stripe {
+  height: 5px;
+  background: linear-gradient(90deg, #F97316 0%, #FACC15 50%, #16A34A 100%);
+}
+
+.visiting-id-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.visiting-id-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.visiting-id-brand img {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: #fff;
+  padding: 2px;
+  object-fit: contain;
+}
+
+.visiting-id-body {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 14px;
+  padding: 14px;
+  align-items: start;
+}
+
+@media (max-width: 420px) {
+  .visiting-id-body {
+    grid-template-columns: 84px 1fr;
+    gap: 10px;
+    padding: 12px;
+  }
+}
+
+.visiting-photo-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.visiting-photo {
+  width: 88px;
+  height: 104px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 2.5px solid #FACC15;
+  background: #E2E8F0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #0F2942;
+  font-size: 1.8rem;
+  font-weight: 800;
+}
+
+.visiting-id-no {
+  background: rgba(250, 204, 21, 0.18);
+  border: 1px solid rgba(250, 204, 21, 0.6);
+  color: #FDE68A;
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  text-align: center;
+}
+
+.visiting-name {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: #fff;
+  line-height: 1.25;
+  margin-bottom: 2px;
+}
+
+.visiting-role {
+  font-size: 0.84rem;
+  color: #FDE68A;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.visiting-details {
+  display: grid;
+  gap: 4px;
+  font-size: 0.8rem;
+  color: #E5E7EB;
+  background: rgba(255, 255, 255, 0.08);
+  padding: 8px 10px;
+  border-radius: 10px;
+}
+
+.visiting-id-footer {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.2);
-  padding-bottom: 10px;
-  margin-bottom: 10px;
+  gap: 8px;
+  padding: 8px 14px;
+  background: rgba(0, 0, 0, 0.25);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 0.72rem;
+  color: #CBD5E1;
 }
 
 .faq-btn {

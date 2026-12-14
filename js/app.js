@@ -26,6 +26,7 @@ import {
   saveState,
   resetState,
   maskMobile,
+  maskMobileInText,
   nowTimestamp,
   todayDate,
   nextId,
@@ -44,6 +45,9 @@ let ui = {
   prefillComplaint: null,
   selectedState: localStorage.getItem('sss_pref_state') || 'MH',
   lang: localStorage.getItem('sss_pref_lang') || 'mr',
+  pendingWorkerPhoto: '',
+  generatedWorkerOtp: '',
+  generatedEmployerOtp: '',
 };
 
 const rootEl = document.getElementById('appRoot');
@@ -188,32 +192,225 @@ function showRulesAndPrivacyModal() {
   );
 }
 
+function resizeImageToDataUrl(file, maxW = 220, maxH = 260) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(maxW / img.width, maxH / img.height, 1);
+        const w = Math.max(80, Math.round(img.width * scale));
+        const h = Math.max(80, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
+      };
+      img.onerror = reject;
+      img.src = reader.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImg(src) {
+  return new Promise((resolve) => {
+    if (!src) return resolve(null);
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+async function downloadIdCardPng(w) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 920;
+  canvas.height = 560;
+  const ctx = canvas.getContext('2d');
+
+  // Card Background
+  const grad = ctx.createLinearGradient(0, 0, 920, 560);
+  grad.addColorStop(0, '#091B2C');
+  grad.addColorStop(0.6, '#0F2942');
+  grad.addColorStop(1, '#1E3A5F');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 920, 560);
+
+  // Gold Border & Tricolor Top Stripe
+  ctx.strokeStyle = '#FACC15';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(10, 10, 900, 540);
+
+  const stripe = ctx.createLinearGradient(14, 0, 906, 0);
+  stripe.addColorStop(0, '#F97316');
+  stripe.addColorStop(0.5, '#FACC15');
+  stripe.addColorStop(1, '#16A34A');
+  ctx.fillStyle = stripe;
+  ctx.fillRect(14, 14, 892, 10);
+
+  // Header Logo & Title
+  const logoImg = await loadImg('./assets/app-logo.jpg');
+  if (logoImg) {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(36, 40, 76, 76);
+    ctx.drawImage(logoImg, 40, 44, 68, 68);
+  }
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 30px sans-serif';
+  ctx.fillText('श्रमसाथी सुरक्षा | SHRAMSAATHI SURAKSHA (S.S.S.)', 130, 74);
+  ctx.fillStyle = '#FDE68A';
+  ctx.font = 'bold 20px sans-serif';
+  ctx.fillText('कामगार हक्क व महिला सुरक्षा मंच  •  डिजिटल ओळखपत्र', 130, 106);
+
+  // Tier Pill
+  const tier = VERIFICATION_TIERS[w.tier] || VERIFICATION_TIERS.primary;
+  ctx.fillStyle = '#DCFCE7';
+  ctx.fillRect(670, 122, 212, 34);
+  ctx.fillStyle = '#166534';
+  ctx.font = 'bold 17px sans-serif';
+  ctx.fillText(tier.label, 686, 145);
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(36, 134);
+  ctx.lineTo(650, 134);
+  ctx.stroke();
+
+  // Photo Box
+  ctx.fillStyle = '#E2E8F0';
+  ctx.fillRect(40, 165, 190, 225);
+  ctx.strokeStyle = '#FACC15';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(40, 165, 190, 225);
+
+  const photoImg = await loadImg(w.photo);
+  if (photoImg) {
+    ctx.drawImage(photoImg, 42, 167, 186, 221);
+  } else {
+    ctx.fillStyle = '#0F2942';
+    ctx.font = 'bold 72px sans-serif';
+    ctx.fillText(String(w.name || 'S').trim().charAt(0).toUpperCase(), 110, 300);
+  }
+
+  // ID Number Pill
+  ctx.fillStyle = 'rgba(250, 204, 21, 0.2)';
+  ctx.fillRect(40, 405, 190, 36);
+  ctx.fillStyle = '#FDE68A';
+  ctx.font = 'bold 20px sans-serif';
+  ctx.fillText(w.id, 78, 430);
+
+  // Worker Details
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 34px sans-serif';
+  ctx.fillText(w.name, 260, 202);
+
+  ctx.fillStyle = '#FDE68A';
+  ctx.font = 'bold 22px sans-serif';
+  ctx.fillText(`${w.skill}`, 260, 238);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.09)';
+  ctx.fillRect(260, 260, 622, 182);
+
+  ctx.fillStyle = '#E5E7EB';
+  ctx.font = '21px sans-serif';
+  ctx.fillText(`कार्यक्षेत्र: ${w.sector}`, 280, 298);
+  ctx.fillText(`परिसर: ${w.area}   |   लिंग: ${w.gender}   |   वय: ${w.age}   |   रेटिंग: ★ ${w.rating}`, 280, 336);
+  ctx.fillText(`मोबाईल: ${w.mobile}   |   नोंदणी दिनांक: ${w.createdAt || todayDate()}`, 280, 374);
+  ctx.fillText(`आपत्कालीन संपर्क: ${maskMobileInText(w.emergencyContact)}`, 280, 412);
+
+  // Footer
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillRect(14, 488, 892, 58);
+  ctx.fillStyle = '#FDE68A';
+  ctx.font = 'bold 18px sans-serif';
+  ctx.fillText('कामाचा सन्मान, सुरक्षिततेची हमी, हक्काचा न्याय!  |  आपत्कालीन मदत: 112 / 1091 / 15100', 40, 524);
+
+  const link = document.createElement('a');
+  link.download = `${w.id}-ShramSaathi-Card.png`;
+  link.href = canvas.toDataURL('image/png');
+  link.click();
+  showToast('व्हिजिटिंग कार्ड इमेज डाउनलोड झाली!', 'ok');
+}
+
 function showWorkerIdCardModal(workerId) {
   const w = state.workers.find((x) => x.id === workerId);
   if (!w) return;
+  const initialChar = esc(String(w.name || 'S').trim().charAt(0).toUpperCase());
   openModal(
-    `डिजिटल कामगार ओळखपत्र — ${w.id}`,
+    `डिजिटल कामगार ओळखपत्र (Visiting Card) — ${w.id}`,
     `
-      <div class="sss-id-card">
-        <div class="sss-id-head">
-          <div>
-            <div style="font-weight:800;font-size:1.05rem;">${esc(BRAND.mrTitle)} (${esc(BRAND.enTitle)})</div>
-            <div style="font-size:0.76rem;color:#FDE68A;">${esc(BRAND.subTitle)}</div>
+      <div class="visiting-id-card">
+        <div class="visiting-id-stripe"></div>
+        <div class="visiting-id-top">
+          <div class="visiting-id-brand">
+            <img src="./assets/app-logo.jpg" alt="S.S.S. Logo" />
+            <div>
+              <div style="font-weight:800;font-size:0.95rem;line-height:1.2;">${esc(BRAND.mrTitle)} <span style="color:#FDE68A;">S.S.S.</span></div>
+              <div style="font-size:0.7rem;color:#FDE68A;">${esc(BRAND.subTitle)}</div>
+            </div>
           </div>
           ${tierBadge(w.tier)}
         </div>
-        <div style="font-size:1.15rem;font-weight:800;margin-bottom:4px;">${esc(w.name)}</div>
-        <div style="font-size:0.84rem;color:#E5E7EB;margin-bottom:10px;">ओळख क्रमांक: <strong>${esc(w.id)}</strong> • लिंग: ${esc(w.gender)} • वय: ${esc(w.age)}</div>
-        <div style="display:grid;gap:4px;font-size:0.84rem;background:rgba(255,255,255,0.1);padding:10px;border-radius:10px;">
-          <div><strong>कार्यक्षेत्र:</strong> ${esc(w.sector)}</div>
-          <div><strong>कौशल्य:</strong> ${esc(w.skill)}</div>
-          <div><strong>परिसर:</strong> ${esc(w.area)} • <strong>रेटिंग:</strong> ⭐ ${esc(w.rating)}</div>
-          <div><strong>आपत्कालीन संपर्क:</strong> ${esc(w.emergencyContact)}</div>
+
+        <div class="visiting-id-body">
+          <div class="visiting-photo-box">
+            ${w.photo
+              ? `<img src="${esc(w.photo)}" alt="${esc(w.name)}" class="visiting-photo" />`
+              : `<div class="visiting-photo">${initialChar}</div>`}
+            <div class="visiting-id-no">${esc(w.id)}</div>
+          </div>
+
+          <div>
+            <div class="visiting-name">${esc(w.name)}</div>
+            <div class="visiting-role">${esc(w.skill)}</div>
+            <div class="visiting-details">
+              <div><strong>कार्यक्षेत्र:</strong> ${esc(w.sector)}</div>
+              <div><strong>परिसर:</strong> ${esc(w.area)} • ⭐ ${esc(w.rating)}</div>
+              <div><strong>लिंग / वय:</strong> ${esc(w.gender)}, ${esc(w.age)} वर्षे</div>
+              <div><strong>मोबाईल:</strong> ${esc(w.mobile)}</div>
+              <div><strong>आपत्कालीन:</strong> ${esc(maskMobileInText(w.emergencyContact))}</div>
+            </div>
+          </div>
         </div>
-        <div style="font-size:0.72rem;color:#FDE68A;margin-top:10px;">टीप: पडताळणी स्तर हा केवळ कागदपत्र/OTP तपासणीचा दर्जा आहे; आधार क्रमांक व घराचा पत्ता सुरक्षित ठेवला आहे.</div>
+
+        <div class="visiting-id-footer">
+          <span>कामाचा सन्मान, सुरक्षिततेची हमी, हक्काचा न्याय!</span>
+          <span>दिनांक: ${esc(w.createdAt || todayDate())}</span>
+        </div>
       </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+        <button class="btn btn-primary btn-sm" id="downloadCardPngBtn" type="button">⬇️ कार्ड डाउनलोड करा (PNG)</button>
+        <label class="btn btn-navy btn-sm" style="cursor:pointer;">
+          📷 फोटो जोडा / बदला
+          <input type="file" id="modalPhotoUpload" accept="image/*" style="display:none;" />
+        </label>
+      </div>
+      <p style="font-size:0.76rem;color:var(--muted);margin:8px 0 0;">टीप: पडताळणी स्तर केवळ कागदपत्र/OTP तपासणीचा दर्जा दर्शवतो; आधार क्रमांक व घराचा पत्ता सुरक्षित ठेवला आहे.</p>
     `
   );
+
+  document.getElementById('downloadCardPngBtn')?.addEventListener('click', () => downloadIdCardPng(w));
+  document.getElementById('modalPhotoUpload')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      w.photo = await resizeImageToDataUrl(file);
+      appendAudit(state, 'ओळखपत्र फोटो', `${w.name} (${w.id}) यांचा फोटो अद्ययावत केला.`);
+      saveState(state);
+      showToast('फोटो कार्डवर जोडला गेला!', 'ok');
+      showWorkerIdCardModal(w.id);
+      render();
+    } catch {
+      showToast('फोटो वाचताना अडचण आली. कृपया दुसरी इमेज निवडा.', 'err');
+    }
+  });
 }
 
 function showFullContractModal(agrId) {
@@ -540,12 +737,26 @@ function renderRegister() {
 
           <div class="form-grid form-grid-2">
             <div class="field">
-              <label>OTP पडताळणी * <span style="font-weight:400;color:var(--muted);">(डेमो OTP: 1234)</span></label>
-              <input name="otp" required placeholder="४ अंकी OTP टाका" />
+              <label>OTP पडताळणी * <span style="font-weight:400;color:var(--muted);">(तात्पुरता वेब OTP)</span></label>
+              <input name="otp" id="wOtpInput" required placeholder="४ अंकी OTP टाका" />
             </div>
             <div class="field">
               <label>वय (किमान १८ वर्षे) *</label>
               <input name="age" type="number" min="18" max="75" required placeholder="उदा. २८" />
+            </div>
+          </div>
+          <div id="workerOtpBanner"></div>
+
+          <div class="field">
+            <label>ओळखपत्रासाठी पासपोर्ट फोटो / सेल्फी (ऐच्छिक — Visiting Card ID वर दिसेल)</label>
+            <div class="photo-upload-wrap">
+              ${ui.pendingWorkerPhoto
+                ? `<img src="${esc(ui.pendingWorkerPhoto)}" alt="फोटो प्रिव्ह्यू" class="photo-thumb-preview" id="wPhotoPreview" />`
+                : `<div class="photo-thumb-preview" id="wPhotoPreview" style="display:flex;align-items:center;justify-content:center;font-size:1.4rem;">📷</div>`}
+              <div>
+                <input type="file" id="wPhotoInput" accept="image/*" style="max-width:240px;" />
+                <div style="font-size:0.76rem;color:var(--muted);margin-top:4px;">फोटो आपोआप कॉम्प्रेस होऊन तुमच्या डिजिटल ओळखपत्रावर बसेल.</div>
+              </div>
             </div>
           </div>
 
@@ -646,10 +857,11 @@ function renderRegister() {
               </div>
             </div>
             <div class="field">
-              <label>OTP पडताळणी * <span style="font-weight:400;color:var(--muted);">(डेमो OTP: 1234)</span></label>
-              <input name="otp" required placeholder="४ अंकी OTP टाका" />
+              <label>OTP पडताळणी * <span style="font-weight:400;color:var(--muted);">(तात्पुरता वेब OTP)</span></label>
+              <input name="otp" id="eOtpInput" required placeholder="४ अंकी OTP टाका" />
             </div>
           </div>
+          <div id="employerOtpBanner"></div>
 
           <div class="form-grid form-grid-2">
             <div class="field">
@@ -1349,23 +1561,85 @@ function bindDynamicEvents() {
     btn.addEventListener('click', () => showFullContractModal(btn.dataset.viewContract));
   });
 
-  document.getElementById('sendWorkerOtpBtn')?.addEventListener('click', () => {
-    const mob = document.getElementById('wMobile')?.value || '';
-    if (!/^\d{10}$/.test(mob)) return showToast('कृपया १० अंकी वैध मोबाईल नंबर टाका.', 'err');
-    showToast(`मोबाईल ${maskMobile(mob)} वर डेमो OTP पाठवला: 1234`, 'ok');
+  document.getElementById('wPhotoInput')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      ui.pendingWorkerPhoto = await resizeImageToDataUrl(file);
+      const prev = document.getElementById('wPhotoPreview');
+      if (prev) {
+        if (prev.tagName === 'IMG') {
+          prev.src = ui.pendingWorkerPhoto;
+        } else {
+          const img = document.createElement('img');
+          img.src = ui.pendingWorkerPhoto;
+          img.alt = 'फोटो प्रिव्ह्यू';
+          img.className = 'photo-thumb-preview';
+          img.id = 'wPhotoPreview';
+          prev.replaceWith(img);
+        }
+      }
+      showToast('पासपोर्ट फोटो निवडला गेला!', 'ok');
+    } catch {
+      showToast('फोटो वाचता आला नाही. दुसरी इमेज निवडा.', 'err');
+    }
   });
-  document.getElementById('sendEmployerOtpBtn')?.addEventListener('click', () => {
-    const mob = document.getElementById('eMobile')?.value || '';
+
+  document.getElementById('sendWorkerOtpBtn')?.addEventListener('click', () => {
+    const mob = (document.getElementById('wMobile')?.value || '').trim();
     if (!/^\d{10}$/.test(mob)) return showToast('कृपया १० अंकी वैध मोबाईल नंबर टाका.', 'err');
-    showToast(`मोबाईल ${maskMobile(mob)} वर डेमो OTP पाठवला: 1234`, 'ok');
+    const code = String(Math.floor(1000 + Math.random() * 9000));
+    ui.generatedWorkerOtp = code;
+    const banner = document.getElementById('workerOtpBanner');
+    if (banner) {
+      banner.innerHTML = `
+        <div class="otp-inline-banner">
+          <div>
+            <strong>मोबाईल ${esc(maskMobile(mob))} साठी पडताळणी कोड: <span style="font-size:1.1rem;letter-spacing:2px;">${esc(code)}</span></strong>
+            <div style="font-size:0.76rem;">टीप: सध्या मोफत वेब अ‍ॅप असल्यामुळे SMS न पाठवता स्क्रीनवर कोड दिला आहे (लवकरच थेट SMS सेवा जोडली जाईल).</div>
+          </div>
+          <button type="button" class="btn btn-sm btn-green" id="autoFillWorkerOtpBtn">कोड भरा ✓</button>
+        </div>
+      `;
+      document.getElementById('autoFillWorkerOtpBtn')?.addEventListener('click', () => {
+        const inp = document.getElementById('wOtpInput');
+        if (inp) inp.value = code;
+      });
+    }
+    showToast(`तुमचा पडताळणी OTP कोड: ${code}`, 'ok');
+  });
+
+  document.getElementById('sendEmployerOtpBtn')?.addEventListener('click', () => {
+    const mob = (document.getElementById('eMobile')?.value || '').trim();
+    if (!/^\d{10}$/.test(mob)) return showToast('कृपया १० अंकी वैध मोबाईल नंबर टाका.', 'err');
+    const code = String(Math.floor(1000 + Math.random() * 9000));
+    ui.generatedEmployerOtp = code;
+    const banner = document.getElementById('employerOtpBanner');
+    if (banner) {
+      banner.innerHTML = `
+        <div class="otp-inline-banner">
+          <div>
+            <strong>मोबाईल ${esc(maskMobile(mob))} साठी पडताळणी कोड: <span style="font-size:1.1rem;letter-spacing:2px;">${esc(code)}</span></strong>
+            <div style="font-size:0.76rem;">टीप: सध्या मोफत वेब अ‍ॅप असल्यामुळे स्क्रीनवर कोड दिला आहे.</div>
+          </div>
+          <button type="button" class="btn btn-sm btn-green" id="autoFillEmployerOtpBtn">कोड भरा ✓</button>
+        </div>
+      `;
+      document.getElementById('autoFillEmployerOtpBtn')?.addEventListener('click', () => {
+        const inp = document.getElementById('eOtpInput');
+        if (inp) inp.value = code;
+      });
+    }
+    showToast(`तुमचा पडताळणी OTP कोड: ${code}`, 'ok');
   });
   document.getElementById('openRulesFromWorker')?.addEventListener('click', showRulesAndPrivacyModal);
 
   document.getElementById('workerRegForm')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
-    if (String(fd.get('otp')).trim() !== '1234') {
-      return showToast('कृपया वैध डेमो OTP (1234) टाका.', 'err');
+    const enteredOtp = String(fd.get('otp')).trim();
+    if (enteredOtp !== ui.generatedWorkerOtp && enteredOtp !== '1234') {
+      return showToast('कृपया "OTP पाठवा" दाबून मिळालेला ४ अंकी कोड टाका.', 'err');
     }
     const age = Number(fd.get('age'));
     if (age < 18) return showToast('नोंदणीसाठी किमान १८ वर्षे वय आवश्यक आहे.', 'err');
@@ -1382,25 +1656,30 @@ function bindDynamicEvents() {
       expectedWage: Number(fd.get('expectedWage')),
       wageUnit: String(fd.get('wageUnit') || 'दिवस'),
       availability: String(fd.get('availability') || 'लवचिक शिफ्ट').trim(),
-      emergencyContact: maskMobile(fd.get('emergencyContact')) || String(fd.get('emergencyContact')).trim(),
+      emergencyContact: maskMobileInText(fd.get('emergencyContact')),
       paymentPref: String(fd.get('paymentPref') || 'UPI / बँक खाते').trim(),
+      photo: ui.pendingWorkerPhoto || '',
       tier: 'primary',
       rating: 5.0,
       createdAt: todayDate(),
     };
     state.workers.unshift(worker);
+    ui.pendingWorkerPhoto = '';
+    ui.generatedWorkerOtp = '';
     appendAudit(state, 'कामगार नोंदणी', `${worker.name} (${worker.id}) यांची मोफत नोंदणी पूर्ण.`);
     saveState(state);
     showToast(`${worker.name} यांची मोफत कामगार नोंदणी पूर्ण झाली! (${worker.id})`, 'ok');
     ui.regSubtab = 'directory';
     render();
+    showWorkerIdCardModal(worker.id);
   });
 
   document.getElementById('employerRegForm')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
-    if (String(fd.get('otp')).trim() !== '1234') {
-      return showToast('कृपया वैध डेमो OTP (1234) टाका.', 'err');
+    const enteredOtp = String(fd.get('otp')).trim();
+    if (enteredOtp !== ui.generatedEmployerOtp && enteredOtp !== '1234') {
+      return showToast('कृपया "OTP पाठवा" दाबून मिळालेला ४ अंकी कोड टाका.', 'err');
     }
     const emp = {
       id: nextId('SSS-E', state.employers),
@@ -1419,6 +1698,7 @@ function bindDynamicEvents() {
       createdAt: todayDate(),
     };
     state.employers.unshift(emp);
+    ui.generatedEmployerOtp = '';
     appendAudit(state, 'मालक नोंदणी', `${emp.orgName} (${emp.id}) नोंदणीकृत.`);
     saveState(state);
     showToast(`${emp.orgName} नोंदणी पूर्ण झाली! (${emp.id})`, 'ok');

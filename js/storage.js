@@ -50,6 +50,12 @@ export function maskMobile(num) {
   return `${digits.slice(0, 2)}XXXXXX${digits.slice(-2)}`;
 }
 
+export function maskMobileInText(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return '';
+  return raw.replace(/\b(\d{2})\d{6}(\d{2})\b/g, '$1XXXXXX$2');
+}
+
 export function nowTimestamp() {
   const d = new Date();
   const pad = (n) => String(n).padStart(2, '0');
