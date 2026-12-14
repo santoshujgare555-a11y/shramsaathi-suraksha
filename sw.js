@@ -1,12 +1,12 @@
-const CACHE_NAME = 'shramsaathi-suraksha-v3.2.0';
+const CACHE_NAME = 'shramsaathi-suraksha-v3.2.1';
 const ASSETS = [
   './',
   './index.html',
-  './css/styles.css',
+  './css/styles.css?v=3.2.1',
   './js/i18n.js',
   './js/data.js',
   './js/storage.js',
-  './js/app.js',
+  './js/app.js?v=3.2.1',
   './manifest.webmanifest',
   './assets/app-logo.jpg',
   './assets/logo.svg',
@@ -27,20 +27,18 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// Network-first so online users always get the latest update immediately; cache fallback for offline PWA
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      if (cached) return cached;
-      return fetch(event.request)
-        .then((res) => {
-          if (res && res.status === 200 && res.type === 'basic') {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-          }
-          return res;
-        })
-        .catch(() => caches.match('./index.html'));
-    })
+    fetch(event.request)
+      .then((res) => {
+        if (res && res.status === 200 && res.type === 'basic') {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
+        return res;
+      })
+      .catch(() => caches.match(event.request).then((c) => c || caches.match('./index.html')))
   );
 });
