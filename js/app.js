@@ -108,6 +108,50 @@ function tierBadge(tierKey) {
   return `<span class="badge ${t.badgeClass}" title="${esc(t.note)}">${esc(t.label)}</span>`;
 }
 
+function renderSelectWithCustom({ name, label, options, placeholder = 'येथे हाताने लिहा...', customLabel = '✍️ इतर / हाताने लिहा' }) {
+  return `
+    <div class="field">
+      <label>${esc(label)}</label>
+      <select name="${esc(name)}" data-custom-select="${esc(name)}" required>
+        ${options.map((opt) => `<option value="${esc(opt.value)}">${esc(opt.label)}</option>`).join('')}
+        <option value="__custom__">${esc(customLabel)}</option>
+      </select>
+      <input type="text" name="${esc(name)}Custom" data-custom-input="${esc(name)}" placeholder="${esc(placeholder)}" style="display:none;margin-top:6px;" />
+    </div>
+  `;
+}
+
+function readCustomSelectValue(fd, name) {
+  const val = String(fd.get(name) || '').trim();
+  if (val === '__custom__') {
+    return String(fd.get(`${name}Custom`) || '').trim();
+  }
+  return val;
+}
+
+function resolveEmployerSelection(fd) {
+  const rawId = String(fd.get('employerId') || '').trim();
+  if (rawId === '__custom__') {
+    const customName = String(fd.get('employerIdCustom') || '').trim();
+    return { employerId: 'SSS-E-CUSTOM', employerName: customName || 'स्वतंत्र नियोक्ता' };
+  }
+  const emp = state.employers.find((x) => x.id === rawId);
+  return { employerId: rawId, employerName: emp ? emp.orgName : rawId };
+}
+
+function bindCustomSelects() {
+  rootEl.querySelectorAll('[data-custom-select]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const inp = rootEl.querySelector(`[data-custom-input="${sel.dataset.customSelect}"]`);
+      if (!inp) return;
+      const isCustom = sel.value === '__custom__';
+      inp.style.display = isCustom ? 'block' : 'none';
+      inp.required = isCustom;
+      if (isCustom) inp.focus();
+    });
+  });
+}
+
 function calcTotalAgreementPay(agr) {
   const base = Number(agr.workerCount || 0) * Number(agr.wagePerWorker || 0);
   const ot = Number(agr.overtimeHours || 0) * Number(agr.overtimeRatePerHour || 0) * Number(agr.workerCount || 1);
@@ -638,25 +682,26 @@ function renderJobs() {
             <input name="title" required placeholder="उदा. लग्न समारंभ केटरिंग (५ मदतनीस)" />
           </div>
           <div class="form-grid form-grid-2">
-            <div class="field">
-              <label>मालक / संस्था *</label>
-              <select name="employerId" required>
-                ${state.employers.map((e) => `<option value="${esc(e.id)}">${esc(e.orgName)}</option>`).join('')}
-              </select>
-            </div>
-            <div class="field">
-              <label>परिसर *</label>
-              <select name="area" required>
-                ${PILOT_AREAS.map((a) => `<option value="${esc(a)}">${esc(a)}</option>`).join('')}
-              </select>
-            </div>
+            ${renderSelectWithCustom({
+              name: 'employerId',
+              label: 'मालक / संस्था *',
+              options: state.employers.map((e) => ({ value: e.id, label: e.orgName })),
+              placeholder: 'नवीन मालक / संस्थेचे नाव लिहा (उदा. साईराज केटरिंग)',
+              customLabel: '✍️ इतर / नवीन मालकाचे नाव हाताने लिहा',
+            })}
+            ${renderSelectWithCustom({
+              name: 'area',
+              label: 'परिसर / गाव / शहर *',
+              options: PILOT_AREAS.map((a) => ({ value: a, label: a })),
+              placeholder: 'नेमके ठिकाण हाताने लिहा (उदा. मरकळ, चाकण, वाघोली)',
+            })}
           </div>
-          <div class="field">
-            <label>कामाचे क्षेत्र *</label>
-            <select name="sector" required>
-              ${SECTORS.map((s) => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join('')}
-            </select>
-          </div>
+          ${renderSelectWithCustom({
+            name: 'sector',
+            label: 'कामाचे क्षेत्र *',
+            options: SECTORS.map((s) => ({ value: s.name, label: s.name })),
+            placeholder: 'कामाचे क्षेत्र हाताने लिहा',
+          })}
           <div class="form-grid form-grid-2">
             <div class="field">
               <label>तारीख / सुरुवात *</label>
@@ -769,21 +814,21 @@ function renderRegister() {
                 <option value="इतर">इतर</option>
               </select>
             </div>
-            <div class="field">
-              <label>जिल्हा / तालुका / परिसर *</label>
-              <select name="area" required>
-                ${PILOT_AREAS.map((a) => `<option value="${esc(a)}">${esc(a)}</option>`).join('')}
-              </select>
-            </div>
+            ${renderSelectWithCustom({
+              name: 'area',
+              label: 'जिल्हा / तालुका / परिसर *',
+              options: PILOT_AREAS.map((a) => ({ value: a, label: a })),
+              placeholder: 'नेमके गाव / परिसर हाताने लिहा',
+            })}
           </div>
 
           <div class="form-grid form-grid-2">
-            <div class="field">
-              <label>पसंतीचे कार्यक्षेत्र *</label>
-              <select name="sector" required>
-                ${SECTORS.map((s) => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join('')}
-              </select>
-            </div>
+            ${renderSelectWithCustom({
+              name: 'sector',
+              label: 'पसंतीचे कार्यक्षेत्र *',
+              options: SECTORS.map((s) => ({ value: s.name, label: s.name })),
+              placeholder: 'कामाचे क्षेत्र हाताने लिहा',
+            })}
             <div class="field">
               <label>कामाचा प्रकार, कौशल्य व अनुभव *</label>
               <input name="skill" required placeholder="उदा. आचारी मदतनीस, मंडप, सेल्स, पॅकिंग" />
@@ -864,18 +909,18 @@ function renderRegister() {
           <div id="employerOtpBanner"></div>
 
           <div class="form-grid form-grid-2">
-            <div class="field">
-              <label>व्यवसायाचा पत्ता / परिसर *</label>
-              <select name="area" required>
-                ${PILOT_AREAS.map((a) => `<option value="${esc(a)}">${esc(a)}</option>`).join('')}
-              </select>
-            </div>
-            <div class="field">
-              <label>व्यवसायाचे स्वरूप *</label>
-              <select name="sector" required>
-                ${SECTORS.map((s) => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join('')}
-              </select>
-            </div>
+            ${renderSelectWithCustom({
+              name: 'area',
+              label: 'व्यवसायाचा पत्ता / परिसर *',
+              options: PILOT_AREAS.map((a) => ({ value: a, label: a })),
+              placeholder: 'व्यवसायाचे नेमके ठिकाण हाताने लिहा',
+            })}
+            ${renderSelectWithCustom({
+              name: 'sector',
+              label: 'व्यवसायाचे स्वरूप *',
+              options: SECTORS.map((s) => ({ value: s.name, label: s.name })),
+              placeholder: 'व्यवसायाचे स्वरूप हाताने लिहा',
+            })}
           </div>
 
           <div class="form-grid form-grid-2">
@@ -971,27 +1016,28 @@ function renderAgreements() {
             <label>कामाचे स्वरूप / शीर्षक *</label>
             <input name="title" required placeholder="उदा. लग्न समारंभ केटरिंग / मॉल सेल्स / कारखाना शिफ्ट" />
           </div>
-          <div class="field">
-            <label>मालक / संस्था निवडा *</label>
-            <select name="employerId" required>
-              ${state.employers.map((e) => `<option value="${esc(e.id)}">${esc(e.orgName)} (${esc(e.area)})</option>`).join('')}
-            </select>
-          </div>
+          ${renderSelectWithCustom({
+            name: 'employerId',
+            label: 'मालक / संस्था निवडा *',
+            options: state.employers.map((e) => ({ value: e.id, label: `${e.orgName} (${e.area})` })),
+            placeholder: 'नवीन मालक / संस्थेचे नाव लिहा (उदा. साईराज केटरिंग)',
+            customLabel: '✍️ इतर / नवीन मालकाचे नाव हाताने लिहा',
+          })}
         </div>
 
         <div class="form-grid form-grid-2">
-          <div class="field">
-            <label>कामाचे ठिकाण / परिसर *</label>
-            <select name="area" required>
-              ${PILOT_AREAS.map((a) => `<option value="${esc(a)}">${esc(a)}</option>`).join('')}
-            </select>
-          </div>
-          <div class="field">
-            <label>कामाचे क्षेत्र *</label>
-            <select name="sector" required>
-              ${SECTORS.map((s) => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join('')}
-            </select>
-          </div>
+          ${renderSelectWithCustom({
+            name: 'area',
+            label: 'कामाचे ठिकाण / परिसर *',
+            options: PILOT_AREAS.map((a) => ({ value: a, label: a })),
+            placeholder: 'नेमके ठिकाण हाताने लिहा (उदा. मरकळ, वाघोली)',
+          })}
+          ${renderSelectWithCustom({
+            name: 'sector',
+            label: 'कामाचे क्षेत्र *',
+            options: SECTORS.map((s) => ({ value: s.name, label: s.name })),
+            placeholder: 'कामाचे क्षेत्र हाताने लिहा',
+          })}
         </div>
 
         <div class="form-grid form-grid-2">
@@ -1475,6 +1521,8 @@ function render() {
 /* ---------------- EVENTS ---------------- */
 
 function bindDynamicEvents() {
+  bindCustomSelects();
+
   rootEl.querySelectorAll('[data-goto]').forEach((el) => {
     el.addEventListener('click', () => {
       if (el.dataset.sub) ui.regSubtab = el.dataset.sub;
@@ -1497,15 +1545,16 @@ function bindDynamicEvents() {
   document.getElementById('newJobPostForm')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
-    const empId = String(fd.get('employerId'));
-    const emp = state.employers.find((x) => x.id === empId);
+    const { employerId, employerName } = resolveEmployerSelection(fd);
+    const areaVal = readCustomSelectValue(fd, 'area');
+    const sectorVal = readCustomSelectValue(fd, 'sector');
     const jp = {
       id: `SSS-VAC-0${state.jobPosts.length + 1}`,
       title: String(fd.get('title')).trim(),
-      employerId: empId,
-      employerName: emp ? emp.orgName : empId,
-      area: String(fd.get('area')),
-      sector: String(fd.get('sector')),
+      employerId,
+      employerName,
+      area: areaVal,
+      sector: sectorVal,
       workDate: String(fd.get('workDate')).trim(),
       shiftTime: String(fd.get('shiftTime')).trim(),
       wage: String(fd.get('wage')).trim(),
@@ -1650,8 +1699,8 @@ function bindDynamicEvents() {
       mobile: maskMobile(fd.get('mobile')),
       age,
       gender: String(fd.get('gender')),
-      area: String(fd.get('area')),
-      sector: String(fd.get('sector')),
+      area: readCustomSelectValue(fd, 'area'),
+      sector: readCustomSelectValue(fd, 'sector'),
       skill: String(fd.get('skill')).trim(),
       expectedWage: Number(fd.get('expectedWage')),
       wageUnit: String(fd.get('wageUnit') || 'दिवस'),
@@ -1686,8 +1735,8 @@ function bindDynamicEvents() {
       orgName: String(fd.get('orgName')).trim(),
       ownerName: String(fd.get('ownerName')).trim(),
       mobile: maskMobile(fd.get('mobile')),
-      area: String(fd.get('area')),
-      sector: String(fd.get('sector')),
+      area: readCustomSelectValue(fd, 'area'),
+      sector: readCustomSelectValue(fd, 'sector'),
       regInfo: String(fd.get('regInfo') || 'वैयक्तिक व्यवसाय').trim(),
       paymentOfficer: String(fd.get('paymentOfficer')).trim(),
       grievanceOfficer: String(fd.get('grievanceOfficer')).trim(),
@@ -1713,8 +1762,7 @@ function bindDynamicEvents() {
     if (selectedIds.length === 0) {
       return showToast('कृपया किमान एक कामगार निवडा.', 'err');
     }
-    const empId = String(fd.get('employerId'));
-    const emp = state.employers.find((x) => x.id === empId);
+    const { employerId, employerName } = resolveEmployerSelection(fd);
     const assignedWorkers = selectedIds.map((wid) => {
       const w = state.workers.find((x) => x.id === wid);
       return {
@@ -1731,10 +1779,10 @@ function bindDynamicEvents() {
     const agr = {
       id: `SSS/JOB/${numStr}`,
       title: String(fd.get('title')).trim(),
-      area: String(fd.get('area')),
-      sector: String(fd.get('sector')),
-      employerId: empId,
-      employerName: emp ? emp.orgName : empId,
+      area: readCustomSelectValue(fd, 'area'),
+      sector: readCustomSelectValue(fd, 'sector'),
+      employerId,
+      employerName,
       workDate: String(fd.get('workDate')),
       startTime: String(fd.get('startTime')),
       endTime: String(fd.get('endTime')),
@@ -2130,7 +2178,7 @@ if ('serviceWorker' in navigator) {
     refreshing = true;
     window.location.reload();
   });
-  navigator.serviceWorker.register('./sw.js?v=3.2.1').then((reg) => {
+  navigator.serviceWorker.register('./sw.js?v=3.2.2').then((reg) => {
     reg.update().catch(() => {});
   }).catch(() => {});
 }
