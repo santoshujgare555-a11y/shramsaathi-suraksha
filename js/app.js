@@ -108,15 +108,18 @@ function tierBadge(tierKey) {
   return `<span class="badge ${t.badgeClass}" title="${esc(t.note)}">${esc(t.label)}</span>`;
 }
 
-function renderSelectWithCustom({ name, label, options, placeholder = 'येथे हाताने लिहा...', customLabel = '✍️ इतर / हाताने लिहा' }) {
+function renderSelectWithCustom({ name, label, options, currentValue = '', placeholder = 'येथे हाताने लिहा...', customLabel = '✍️ इतर / हाताने लिहा' }) {
+  const hasCur = Boolean(currentValue);
+  const inList = hasCur && options.some((o) => o.value === currentValue);
+  const useCustom = hasCur && !inList;
   return `
     <div class="field">
       <label>${esc(label)}</label>
       <select name="${esc(name)}" data-custom-select="${esc(name)}" required>
-        ${options.map((opt) => `<option value="${esc(opt.value)}">${esc(opt.label)}</option>`).join('')}
-        <option value="__custom__">${esc(customLabel)}</option>
+        ${options.map((opt) => `<option value="${esc(opt.value)}" ${(inList && opt.value === currentValue) ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}
+        <option value="__custom__" ${useCustom ? 'selected' : ''}>${esc(customLabel)}</option>
       </select>
-      <input type="text" name="${esc(name)}Custom" data-custom-input="${esc(name)}" placeholder="${esc(placeholder)}" style="display:none;margin-top:6px;" />
+      <input type="text" name="${esc(name)}Custom" data-custom-input="${esc(name)}" value="${useCustom ? esc(currentValue) : ''}" placeholder="${esc(placeholder)}" style="display:${useCustom ? 'block' : 'none'};margin-top:6px;" ${useCustom ? 'required' : ''} />
     </div>
   `;
 }
@@ -435,12 +438,14 @@ function showWorkerIdCardModal(workerId) {
           📷 फोटो जोडा / बदला
           <input type="file" id="modalPhotoUpload" accept="image/*" style="display:none;" />
         </label>
+        <button class="btn btn-outline btn-sm" id="editFromIdCardBtn" type="button">✏️ माहिती दुरुस्त करा</button>
       </div>
       <p style="font-size:0.76rem;color:var(--muted);margin:8px 0 0;">टीप: पडताळणी स्तर केवळ कागदपत्र/OTP तपासणीचा दर्जा दर्शवतो; आधार क्रमांक व घराचा पत्ता सुरक्षित ठेवला आहे.</p>
     `
   );
 
   document.getElementById('downloadCardPngBtn')?.addEventListener('click', () => downloadIdCardPng(w));
+  document.getElementById('editFromIdCardBtn')?.addEventListener('click', () => showEditWorkerModal(w.id, true));
   document.getElementById('modalPhotoUpload')?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -454,6 +459,255 @@ function showWorkerIdCardModal(workerId) {
     } catch {
       showToast('फोटो वाचताना अडचण आली. कृपया दुसरी इमेज निवडा.', 'err');
     }
+  });
+}
+
+function bindModalCustomSelects() {
+  modalBodyEl.querySelectorAll('[data-custom-select]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const inp = modalBodyEl.querySelector(`[data-custom-input="${sel.dataset.customSelect}"]`);
+      if (!inp) return;
+      const isCustom = sel.value === '__custom__';
+      inp.style.display = isCustom ? 'block' : 'none';
+      inp.required = isCustom;
+      if (isCustom) inp.focus();
+    });
+  });
+}
+
+function showEditWorkerModal(workerId, reopenCardAfter = false) {
+  const w = state.workers.find((x) => x.id === workerId);
+  if (!w) return;
+  openModal(
+    `कामगार प्रोफाइल दुरुस्त करा — ${w.id}`,
+    `
+      <form id="editWorkerForm" class="form-grid">
+        <div class="form-grid form-grid-2">
+          <div class="field">
+            <label>पूर्ण नाव *</label>
+            <input name="name" value="${esc(w.name)}" required />
+          </div>
+          <div class="field">
+            <label>नवीन मोबाईल नंबर (बदलायचा असल्यास १० अंकी)</label>
+            <input name="newMobile" pattern="[0-9]{10}" maxlength="10" placeholder="सध्या: ${esc(w.mobile)}" />
+          </div>
+        </div>
+
+        <div class="form-grid form-grid-2">
+          <div class="field">
+            <label>वय (किमान १८) *</label>
+            <input name="age" type="number" min="18" max="75" value="${esc(w.age)}" required />
+          </div>
+          <div class="field">
+            <label>लिंग *</label>
+            <select name="gender" required>
+              <option value="महिला" ${w.gender === 'महिला' ? 'selected' : ''}>महिला</option>
+              <option value="पुरुष" ${w.gender === 'पुरुष' ? 'selected' : ''}>पुरुष</option>
+              <option value="इतर" ${w.gender === 'इतर' ? 'selected' : ''}>इतर</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-grid form-grid-2">
+          ${renderSelectWithCustom({
+            name: 'area',
+            label: 'जिल्हा / तालुका / परिसर *',
+            options: PILOT_AREAS.map((a) => ({ value: a, label: a })),
+            currentValue: w.area,
+            placeholder: 'नेमके गाव / परिसर हाताने लिहा',
+          })}
+          ${renderSelectWithCustom({
+            name: 'sector',
+            label: 'कार्यक्षेत्र *',
+            options: SECTORS.map((s) => ({ value: s.name, label: s.name })),
+            currentValue: w.sector,
+            placeholder: 'कार्यक्षेत्र हाताने लिहा',
+          })}
+        </div>
+
+        <div class="form-grid form-grid-2">
+          <div class="field">
+            <label>कामाचा प्रकार व कौशल्य *</label>
+            <input name="skill" value="${esc(w.skill)}" required />
+          </div>
+          <div class="field">
+            <label>उपलब्ध वेळ</label>
+            <input name="availability" value="${esc(w.availability || '')}" />
+          </div>
+        </div>
+
+        <div class="form-grid form-grid-2">
+          <div class="field">
+            <label>अपेक्षित वेतन (₹) *</label>
+            <input name="expectedWage" type="number" min="300" value="${esc(w.expectedWage)}" required />
+          </div>
+          <div class="field">
+            <label>वेतनाचा प्रकार *</label>
+            <select name="wageUnit" required>
+              <option value="दिवस" ${(w.wageUnit || 'दिवस') === 'दिवस' ? 'selected' : ''}>दैनिक / इव्हेंट मानधन</option>
+              <option value="महिना" ${w.wageUnit === 'महिना' ? 'selected' : ''}>मासिक पगार</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-grid form-grid-2">
+          <div class="field">
+            <label>आपत्कालीन संपर्क (नाते व नंबर) *</label>
+            <input name="emergencyContact" value="${esc(w.emergencyContact)}" required />
+          </div>
+          <div class="field">
+            <label>पेमेंट पसंती / प्रमाणपत्र</label>
+            <input name="paymentPref" value="${esc(w.paymentPref || '')}" />
+          </div>
+        </div>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="submit" class="btn btn-green">बदल सेव्ह करा ✓</button>
+          <button type="button" class="btn btn-outline" id="cancelEditWorkerBtn">रद्द करा</button>
+        </div>
+      </form>
+    `
+  );
+  bindModalCustomSelects();
+  document.getElementById('cancelEditWorkerBtn')?.addEventListener('click', () => {
+    if (reopenCardAfter) showWorkerIdCardModal(w.id);
+    else closeModal();
+  });
+  document.getElementById('editWorkerForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    w.name = String(fd.get('name')).trim();
+    const newMob = String(fd.get('newMobile') || '').trim();
+    if (/^\d{10}$/.test(newMob)) w.mobile = maskMobile(newMob);
+    w.age = Number(fd.get('age'));
+    w.gender = String(fd.get('gender'));
+    w.area = readCustomSelectValue(fd, 'area');
+    w.sector = readCustomSelectValue(fd, 'sector');
+    w.skill = String(fd.get('skill')).trim();
+    w.availability = String(fd.get('availability') || '').trim();
+    w.expectedWage = Number(fd.get('expectedWage'));
+    w.wageUnit = String(fd.get('wageUnit'));
+    w.emergencyContact = maskMobileInText(fd.get('emergencyContact'));
+    w.paymentPref = String(fd.get('paymentPref') || '').trim();
+    appendAudit(state, 'प्रोफाइल दुरुस्ती', `कामगार ${w.name} (${w.id}) यांची माहिती अद्ययावत केली.`);
+    saveState(state);
+    showToast('कामगार प्रोफाइल यशस्वीरीत्या दुरुस्त झाली!', 'ok');
+    render();
+    if (reopenCardAfter) showWorkerIdCardModal(w.id);
+    else closeModal();
+  });
+}
+
+function showEditEmployerModal(empId) {
+  const emp = state.employers.find((x) => x.id === empId);
+  if (!emp) return;
+  openModal(
+    `मालक / संस्था प्रोफाइल दुरुस्त करा — ${emp.id}`,
+    `
+      <form id="editEmployerForm" class="form-grid">
+        <div class="form-grid form-grid-2">
+          <div class="field">
+            <label>व्यक्ती किंवा संस्थेचे नाव *</label>
+            <input name="orgName" value="${esc(emp.orgName)}" required />
+          </div>
+          <div class="field">
+            <label>अधिकृत प्रतिनिधी नाव *</label>
+            <input name="ownerName" value="${esc(emp.ownerName)}" required />
+          </div>
+        </div>
+
+        <div class="form-grid form-grid-2">
+          ${renderSelectWithCustom({
+            name: 'area',
+            label: 'व्यवसायाचा परिसर *',
+            options: PILOT_AREAS.map((a) => ({ value: a, label: a })),
+            currentValue: emp.area,
+            placeholder: 'नेमके ठिकाण हाताने लिहा',
+          })}
+          ${renderSelectWithCustom({
+            name: 'sector',
+            label: 'व्यवसायाचे स्वरूप *',
+            options: SECTORS.map((s) => ({ value: s.name, label: s.name })),
+            currentValue: emp.sector,
+            placeholder: 'व्यवसायाचे स्वरूप हाताने लिहा',
+          })}
+        </div>
+
+        <div class="form-grid form-grid-2">
+          <div class="field">
+            <label>GST / Shop Act / नोंदणी</label>
+            <input name="regInfo" value="${esc(emp.regInfo || '')}" />
+          </div>
+          <div class="field">
+            <label>वेतन जबाबदार व्यक्ती *</label>
+            <input name="paymentOfficer" value="${esc(emp.paymentOfficer || '')}" required />
+          </div>
+        </div>
+
+        <div class="field">
+          <label>महिला सुरक्षा व तक्रार अधिकारी *</label>
+          <input name="grievanceOfficer" value="${esc(emp.grievanceOfficer || '')}" required />
+        </div>
+
+        <label class="check-row">
+          <input type="checkbox" name="nightTransport" ${emp.nightTransport ? 'checked' : ''} />
+          <span>रात्रीच्या कामासाठी सुरक्षित वाहतूक (पिकअप-ड्रॉप) सुविधा उपलब्ध आहे.</span>
+        </label>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="submit" class="btn btn-green">बदल सेव्ह करा ✓</button>
+          <button type="button" class="btn btn-outline" id="cancelEditEmpBtn">रद्द करा</button>
+        </div>
+      </form>
+    `
+  );
+  bindModalCustomSelects();
+  document.getElementById('cancelEditEmpBtn')?.addEventListener('click', closeModal);
+  document.getElementById('editEmployerForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    emp.orgName = String(fd.get('orgName')).trim();
+    emp.ownerName = String(fd.get('ownerName')).trim();
+    emp.area = readCustomSelectValue(fd, 'area');
+    emp.sector = readCustomSelectValue(fd, 'sector');
+    emp.regInfo = String(fd.get('regInfo') || '').trim();
+    emp.paymentOfficer = String(fd.get('paymentOfficer')).trim();
+    emp.grievanceOfficer = String(fd.get('grievanceOfficer')).trim();
+    emp.nightTransport = Boolean(fd.get('nightTransport'));
+    appendAudit(state, 'प्रोफाइल दुरुस्ती', `संस्था ${emp.orgName} (${emp.id}) यांची माहिती अद्ययावत केली.`);
+    saveState(state);
+    closeModal();
+    showToast('संस्था / मालक प्रोफाइल दुरुस्त झाली!', 'ok');
+    render();
+  });
+}
+
+function showDeleteMemberModal(kind, id) {
+  const isWorker = kind === 'worker';
+  const item = isWorker
+    ? state.workers.find((x) => x.id === id)
+    : state.employers.find((x) => x.id === id);
+  if (!item) return;
+  const displayName = isWorker ? item.name : item.orgName;
+  openModal(
+    `नोंद काढून टाकायची का? — ${id}`,
+    `
+      <p>तुम्हाला <strong>${esc(displayName)} (${esc(id)})</strong> ही नोंद काढून टाकायची आहे का? (चुकून दोनदा नोंदणी झाल्यास हे उपयुक्त आहे.)</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+        <button type="button" class="btn btn-danger btn-sm" id="confirmDeleteMemberBtn">होय, काढून टाका</button>
+        <button type="button" class="btn btn-outline btn-sm" id="cancelDeleteMemberBtn">रद्द करा</button>
+      </div>
+    `
+  );
+  document.getElementById('cancelDeleteMemberBtn')?.addEventListener('click', closeModal);
+  document.getElementById('confirmDeleteMemberBtn')?.addEventListener('click', () => {
+    if (isWorker) state.workers = state.workers.filter((x) => x.id !== id);
+    else state.employers = state.employers.filter((x) => x.id !== id);
+    appendAudit(state, 'नोंद काढली', `${displayName} (${id}) ही नोंद हटवली.`);
+    saveState(state);
+    closeModal();
+    showToast(`${displayName} (${id}) नोंद काढून टाकली.`, 'ok');
+    render();
   });
 }
 
@@ -973,7 +1227,11 @@ function renderRegister() {
                 <span>💰 ₹${Number(w.expectedWage).toLocaleString('en-IN')}/${esc(w.wageUnit || 'दिवस')}</span>
                 <span>⭐ ${esc(w.rating)}</span>
               </div>
-              <button class="btn btn-sm btn-outline" data-view-id="${esc(w.id)}" type="button">🪪 डिजिटल ओळखपत्र पहा</button>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button class="btn btn-sm btn-outline" data-view-id="${esc(w.id)}" type="button">🪪 ओळखपत्र पहा</button>
+                <button class="btn btn-sm btn-navy" data-edit-worker="${esc(w.id)}" type="button">✏️ प्रोफाइल दुरुस्त करा</button>
+                <button class="btn btn-sm btn-danger" data-del-worker="${esc(w.id)}" type="button">🗑️</button>
+              </div>
             </div>
           `).join('')}
         </div>
@@ -994,6 +1252,10 @@ function renderRegister() {
                 <span>👤 ${esc(e.ownerName)}</span>
                 <span>🚗 रात्री वाहतूक: ${e.nightTransport ? 'होय ✓' : 'नाही'}</span>
                 <span>⭐ ${esc(e.rating)}</span>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button class="btn btn-sm btn-navy" data-edit-emp="${esc(e.id)}" type="button">✏️ प्रोफाइल दुरुस्त करा</button>
+                <button class="btn btn-sm btn-danger" data-del-emp="${esc(e.id)}" type="button">🗑️</button>
               </div>
             </div>
           `).join('')}
@@ -1602,9 +1864,21 @@ function bindDynamicEvents() {
     });
   });
 
-  // Digital ID Card & Contract Print
+  // Digital ID Card, Profile Edit/Delete & Contract Print
   rootEl.querySelectorAll('[data-view-id]').forEach((btn) => {
     btn.addEventListener('click', () => showWorkerIdCardModal(btn.dataset.viewId));
+  });
+  rootEl.querySelectorAll('[data-edit-worker]').forEach((btn) => {
+    btn.addEventListener('click', () => showEditWorkerModal(btn.dataset.editWorker, false));
+  });
+  rootEl.querySelectorAll('[data-del-worker]').forEach((btn) => {
+    btn.addEventListener('click', () => showDeleteMemberModal('worker', btn.dataset.delWorker));
+  });
+  rootEl.querySelectorAll('[data-edit-emp]').forEach((btn) => {
+    btn.addEventListener('click', () => showEditEmployerModal(btn.dataset.editEmp));
+  });
+  rootEl.querySelectorAll('[data-del-emp]').forEach((btn) => {
+    btn.addEventListener('click', () => showDeleteMemberModal('employer', btn.dataset.delEmp));
   });
   rootEl.querySelectorAll('[data-view-contract]').forEach((btn) => {
     btn.addEventListener('click', () => showFullContractModal(btn.dataset.viewContract));
@@ -2178,7 +2452,7 @@ if ('serviceWorker' in navigator) {
     refreshing = true;
     window.location.reload();
   });
-  navigator.serviceWorker.register('./sw.js?v=3.2.2').then((reg) => {
+  navigator.serviceWorker.register('./sw.js?v=3.2.3').then((reg) => {
     reg.update().catch(() => {});
   }).catch(() => {});
 }
