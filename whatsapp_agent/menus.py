@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from pathlib import Path
 
 from booking import CALL_TYPES, confirm_free_booking, get_available_slots, hold_slot, _now_ist
@@ -173,27 +174,33 @@ def handle_user_input(phone: str, raw_text: str, interactive_id: str | None = No
         call_type = mapping.get(text, text if text in CALL_TYPES else None)
         if not call_type:
             return [{"type": "text", "text": "कृपया 1, 2 किंवा 3 निवडा (किंवा रद्द करण्यासाठी MENU लिहा)."}]
-        today_str = _now_ist().strftime("%Y-%m-%d")
-        slots = get_available_slots(today_str, "any")
+        now_dt = _now_ist()
+        target_date = now_dt.strftime("%Y-%m-%d")
+        slots = get_available_slots(target_date, "any", now=now_dt)
+        day_label = "आजचे"
+        if not slots:
+            target_date = (now_dt + timedelta(days=1)).strftime("%Y-%m-%d")
+            slots = get_available_slots(target_date, "any", now=now_dt)
+            day_label = "उद्याचे"
         if not slots:
             sess["step"] = "idle"
             sessions[phone] = sess
             _save_sessions(sessions)
-            return [{"type": "text", "text": "आजचे सर्व कॉल स्लॉट भरले आहेत (वेळ: सकाळी ९ ते रात्री ९). कृपया उद्या सकाळी पुन्हा प्रयत्न करा किंवा 6 पाठवून मानवी टीमकडे संदेश सोडा."}]
+            return [{"type": "text", "text": "सध्या उपलब्ध कॉल स्लॉट भरले आहेत (वेळ: सकाळी ९ ते रात्री ९). कृपया 6 पाठवून मानवी टीमकडे संदेश सोडा."}]
 
         sess["data"]["call_type"] = call_type
-        sess["data"]["date"] = today_str
+        sess["data"]["date"] = target_date
         sess["step"] = "book_slot"
         sessions[phone] = sess
         _save_sessions(sessions)
 
         rows = [
-            {"id": f"slot_{s}", "title": f"{s} IST (30 min)", "description": f"{today_str} • शुल्क: ₹0 (मोफत)"}
+            {"id": f"slot_{s}", "title": f"{s} IST (30 min)", "description": f"{target_date} • शुल्क: ₹0 (मोफत)"}
             for s in slots[:10]
         ]
         out = enforce_whatsapp_limits({
             "type": "list",
-            "body": f"📅 आजचे उपलब्ध मोफत मदत कॉल स्लॉट ({today_str}):\nतुमचा स्लॉट निवडताच १० मिनिटांसाठी आरक्षित केला जाईल.",
+            "body": f"📅 {day_label} उपलब्ध मोफत मदत कॉल स्लॉट ({target_date}):\nतुमचा स्लॉट निवडताच १० मिनिटांसाठी आरक्षित केला जाईल.",
             "button": "वेळ निवडा",
             "rows": rows,
         })

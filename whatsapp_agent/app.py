@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import hashlib
 import hmac
 import json
@@ -253,9 +254,93 @@ def process_webhook_payload(data: dict) -> None:
         print(f"[error] webhook processing failed: {exc}")
 
 
+def _update_env_file(updates: dict[str, str], env_path: Path | None = None) -> None:
+    target = env_path or (BASE_DIR / ".env")
+    existing_lines = target.read_text(encoding="utf-8").splitlines() if target.exists() else []
+    seen_keys = set()
+    out_lines = []
+    for raw in existing_lines:
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#") or "=" not in raw:
+            out_lines.append(raw)
+            continue
+        k, _ = raw.split("=", 1)
+        key = k.strip()
+        seen_keys.add(key)
+        if key in updates and updates[key] != "":
+            out_lines.append(f"{key}={updates[key]}")
+            os.environ[key] = updates[key]
+        else:
+            out_lines.append(raw)
+    for key, val in updates.items():
+        if key not in seen_keys and val != "":
+            out_lines.append(f"{key}={val}")
+            os.environ[key] = val
+    target.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+
+
+def subscribe_app_to_waba() -> str:
+    """Link Meta App to WABA via POST /{WABA_ID}/subscribed_apps and verify via GET."""
+    token = os.environ.get("WHATSAPP_TOKEN", "")
+    waba_id = os.environ.get("WHATSAPP_BUSINESS_ACCOUNT_ID", "")
+    if not token or not waba_id:
+        return "WHATSAPP_TOKEN किंवा WABA ID रिकामा आहे."
+    post_res = _graph_post(f"{waba_id}/subscribed_apps", {}, token)
+    url = f"https://graph.facebook.com/v21.0/{waba_id}/subscribed_apps"
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"}, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            get_res = json.loads(resp.read().decode("utf-8"))
+        linked = len(get_res.get("data", [])) > 0
+        return f"WABA लिंक स्थिती: {'सक्रिय (Subscribed) ✓' if linked else 'प्रलंबित'} (POST ok={bool(post_res)})"
+    except Exception as exc:
+        return f"WABA तपासणी त्रुटी: {exc}"
+
+
+def _render_local_setup_html(notice: str = "") -> bytes:
+    tok_len = len(os.environ.get("WHATSAPP_TOKEN", ""))
+    sec_len = len(os.environ.get("WHATSAPP_APP_SECRET", ""))
+    pid = html.escape(os.environ.get("WHATSAPP_PHONE_NUMBER_ID", ""))
+    wid = html.escape(os.environ.get("WHATSAPP_BUSINESS_ACCOUNT_ID", ""))
+    vtok = html.escape(os.environ.get("WHATSAPP_VERIFY_TOKEN", "sss_verify_2026"))
+    note_html = f"<div style='background:#DCFCE7;border:1px solid #16A34A;padding:10px;border-radius:8px;margin-bottom:12px;'>{html.escape(notice)}</div>" if notice else ""
+    body = f"""<!DOCTYPE html><html lang="mr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>S.S.S. WhatsApp Local Setup</title>
+<style>body{{font-family:system-ui,sans-serif;max-width:520px;margin:18px auto;padding:14px;background:#FFFBF5;color:#0F2942;}}
+.card{{background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:16px;box-shadow:0 4px 12px rgba(0,0,0,.06);}}
+label{{display:block;font-weight:700;font-size:.88rem;margin:10px 0 4px;}}
+input{{width:100%;padding:10px;border:1.5px solid #CBD5E1;border-radius:8px;box-sizing:border-box;}}
+button{{margin-top:14px;width:100%;padding:12px;border:none;border-radius:10px;background:#F97316;color:#fff;font-weight:800;font-size:1rem;cursor:pointer;}}</style></head>
+<body><div class="card"><h2>🔐 S.S.S. WhatsApp सुरक्षित सेटअप</h2>
+<p style="font-size:.84rem;color:#4B5563;">हे पेज फक्त तुमच्या फोनवर (<code>127.0.0.1</code>) उघडते; इंटरनेटवरून बंद आहे.</p>
+{note_html}
+<form method="POST" action="/local-setup">
+<label>WHATSAPP_TOKEN (सध्याची लांबी: {tok_len})</label>
+<input type="password" name="WHATSAPP_TOKEN" placeholder="नवीन Token पेस्ट करा (आधीचाच ठेवायचा असल्यास रिकामे सोडा)" />
+<label>WHATSAPP_APP_SECRET (सध्याची लांबी: {sec_len})</label>
+<input type="password" name="WHATSAPP_APP_SECRET" placeholder="App Secret पेस्ट करा (आधीचाच ठेवायचा असल्यास रिकामे सोडा)" />
+<label>WHATSAPP_PHONE_NUMBER_ID</label>
+<input type="text" name="WHATSAPP_PHONE_NUMBER_ID" value="{pid}" required />
+<label>WHATSAPP_BUSINESS_ACCOUNT_ID</label>
+<input type="text" name="WHATSAPP_BUSINESS_ACCOUNT_ID" value="{wid}" required />
+<label>WHATSAPP_VERIFY_TOKEN (Meta Webhook मध्ये हाच पासवर्ड टाका)</label>
+<input type="text" name="WHATSAPP_VERIFY_TOKEN" value="{vtok}" required />
+<button type="submit">सेव्ह करा आणि WABA लिंक तपासा ✓</button>
+</form></div></body></html>"""
+    return body.encode("utf-8")
+
+
 class WebhookHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:
         return  # Keep stdout clean with our structured tags
+
+    def _is_direct_localhost(self) -> bool:
+        if self.client_address[0] not in ("127.0.0.1", "::1"):
+            return False
+        for hdr in ("X-Forwarded-For", "CF-Connecting-IP", "Forwarded"):
+            if self.headers.get(hdr):
+                return False
+        return True
 
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
@@ -264,6 +349,18 @@ class WebhookHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(json.dumps({"ok": True, "brand": "ShramSaathi Suraksha S.S.S."}).encode())
+            return
+
+        if parsed.path == "/local-setup":
+            if not self._is_direct_localhost():
+                self.send_response(403)
+                self.end_headers()
+                self.wfile.write(b"Forbidden: localhost only")
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(_render_local_setup_html())
             return
 
         if parsed.path == "/webhook":
@@ -289,6 +386,29 @@ class WebhookHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/local-setup":
+            if not self._is_direct_localhost():
+                self.send_response(403)
+                self.end_headers()
+                self.wfile.write(b"Forbidden: localhost only")
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            raw_form = self.rfile.read(length).decode("utf-8", errors="ignore")
+            form = urllib.parse.parse_qs(raw_form)
+            updates = {}
+            for key in ("WHATSAPP_TOKEN", "WHATSAPP_APP_SECRET", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_BUSINESS_ACCOUNT_ID", "WHATSAPP_VERIFY_TOKEN"):
+                val = form.get(key, [""])[0].strip()
+                if val:
+                    updates[key] = val
+            _update_env_file(updates)
+            waba_status = subscribe_app_to_waba()
+            print(f"[whatsapp] local-setup saved keys={list(updates.keys())} {waba_status}")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(_render_local_setup_html(f".env सेव्ह झाले! {waba_status}"))
+            return
+
         if parsed.path != "/webhook":
             self.send_response(404)
             self.end_headers()

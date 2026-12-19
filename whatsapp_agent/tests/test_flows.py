@@ -177,6 +177,20 @@ class WhatsAppAgentTests(unittest.TestCase):
             )
             with urllib.request.urlopen(req_ok) as r:
                 self.assertEqual(r.status, 200)
+
+            # 5. GET /local-setup allowed on direct localhost, blocked with X-Forwarded-For
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/local-setup") as r:
+                self.assertEqual(r.status, 200)
+                self.assertIn("WHATSAPP_TOKEN", r.read().decode("utf-8"))
+
+            req_proxied = urllib.request.Request(
+                f"http://127.0.0.1:{port}/local-setup",
+                headers={"X-Forwarded-For": "203.0.113.10"},
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx2:
+                urllib.request.urlopen(req_proxied)
+            self.assertEqual(ctx2.exception.code, 403)
+            ctx2.exception.close()
         finally:
             srv.shutdown()
             srv.server_close()
