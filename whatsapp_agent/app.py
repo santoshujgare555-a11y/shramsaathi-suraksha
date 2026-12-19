@@ -109,7 +109,12 @@ def _graph_post(path: str, payload: dict, token: str) -> dict | None:
             with urllib.request.urlopen(req, timeout=15) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            print(f"[whatsapp] HTTP {exc.code} attempt={attempt + 1}")
+            err_body = ""
+            try:
+                err_body = exc.read().decode("utf-8", errors="ignore")[:240]
+            except Exception:
+                pass
+            print(f"[whatsapp] HTTP {exc.code} attempt={attempt + 1} body={err_body}")
             if exc.code in (429, 500, 502, 503, 504) and attempt < 2:
                 time.sleep(1.5 * (attempt + 1))
                 continue
@@ -155,18 +160,21 @@ def send_whatsapp_payload(to_phone: str, msg: dict) -> None:
         attach_path = ASSETS_DIR / msg["attachment"]
 
     if attach_path and attach_path.exists():
-        media_id = get_or_upload_media(attach_path, phone_id, token)
-        if media_id:
-            _graph_post(
-                f"{phone_id}/messages",
-                {
-                    "messaging_product": "whatsapp",
-                    "to": to_phone,
-                    "type": "image",
-                    "image": {"id": media_id},
-                },
-                token,
-            )
+        try:
+            media_id = get_or_upload_media(attach_path, phone_id, token)
+            if media_id:
+                _graph_post(
+                    f"{phone_id}/messages",
+                    {
+                        "messaging_product": "whatsapp",
+                        "to": to_phone,
+                        "type": "image",
+                        "image": {"id": media_id},
+                    },
+                    token,
+                )
+        except Exception as exc:
+            print(f"[error] media upload skipped: {exc}")
 
     mtype = msg.get("type", "text")
     if mtype == "list":
@@ -280,11 +288,31 @@ def _update_env_file(updates: dict[str, str], env_path: Path | None = None) -> N
 
 
 def subscribe_app_to_waba() -> str:
-    """Link Meta App to WABA via POST /{WABA_ID}/subscribed_apps and verify via GET."""
+    """Verify token validity and link Meta App to WABA via POST/GET subscribed_apps."""
     token = os.environ.get("WHATSAPP_TOKEN", "")
     waba_id = os.environ.get("WHATSAPP_BUSINESS_ACCOUNT_ID", "")
+    phone_id = os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "")
     if not token or not waba_id:
         return "WHATSAPP_TOKEN किंवा WABA ID रिकामा आहे."
+
+    # Quick token sanity check against Phone Number ID
+    if phone_id:
+        chk_req = urllib.request.Request(
+            f"https://graph.facebook.com/v21.0/{phone_id}?fields=display_phone_number,verified_name",
+            headers={"Authorization": f"Bearer {token}"},
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(chk_req, timeout=15) as r:
+                info = json.loads(r.read().decode("utf-8"))
+                num_label = info.get("display_phone_number", "ok")
+        except urllib.error.HTTPError as exc:
+            return f"❌ Token अवैध किंवा एक्सपायर झाला आहे (HTTP {exc.code}). कृपया Meta मध्ये 'Generate token' वर टॅप करून ताजा Token घ्या."
+        except Exception as exc:
+            return f"Token तपासणी त्रुटी: {exc}"
+    else:
+        num_label = "ok"
+
     post_res = _graph_post(f"{waba_id}/subscribed_apps", {}, token)
     url = f"https://graph.facebook.com/v21.0/{waba_id}/subscribed_apps"
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"}, method="GET")
@@ -292,7 +320,7 @@ def subscribe_app_to_waba() -> str:
         with urllib.request.urlopen(req, timeout=15) as resp:
             get_res = json.loads(resp.read().decode("utf-8"))
         linked = len(get_res.get("data", [])) > 0
-        return f"WABA लिंक स्थिती: {'सक्रिय (Subscribed) ✓' if linked else 'प्रलंबित'} (POST ok={bool(post_res)})"
+        return f"Token वैध ({num_label}) ✓ | WABA लिंक: {'सक्रिय (Subscribed) ✓' if linked else 'प्रलंबित'} (POST ok={bool(post_res)})"
     except Exception as exc:
         return f"WABA तपासणी त्रुटी: {exc}"
 
