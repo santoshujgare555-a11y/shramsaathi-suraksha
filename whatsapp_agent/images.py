@@ -1,0 +1,165 @@
+"""Pure-Python Branded PNG Banner/Ticket Generator + Meta Media Upload Cache."""
+
+from __future__ import annotations
+
+import json
+import mimetypes
+import struct
+import urllib.request
+import uuid
+import zlib
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+ASSETS_DIR = BASE_DIR / "assets"
+DATA_DIR = BASE_DIR / "data"
+MEDIA_CACHE_FILE = DATA_DIR / "media_cache.json"
+
+# Minimal 5x7 bitmap font for ticket/banner IDs (digits, uppercase ASCII, dash, colon, space)
+FONT_5X7 = {
+    " ": [0, 0, 0, 0, 0, 0, 0],
+    "-": [0, 0, 0, 0b11111, 0, 0, 0],
+    ":": [0, 0b00100, 0, 0, 0b00100, 0, 0],
+    ".": [0, 0, 0, 0, 0, 0b00100, 0],
+    "0": [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
+    "1": [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+    "2": [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
+    "3": [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
+    "4": [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
+    "5": [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
+    "6": [0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110],
+    "7": [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
+    "8": [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
+    "9": [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110],
+    "A": [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+    "B": [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110],
+    "C": [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
+    "D": [0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110],
+    "E": [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
+    "F": [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000],
+    "G": [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110],
+    "H": [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+    "I": [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+    "K": [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
+    "L": [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
+    "M": [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001],
+    "N": [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001],
+    "O": [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+    "P": [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000],
+    "R": [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
+    "S": [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
+    "T": [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
+    "U": [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+    "Y": [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
+}
+
+
+def _png_chunk(tag: bytes, data: bytes) -> bytes:
+    return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+
+def _draw_text(buf: bytearray, width: int, height: int, x0: int, y0: int, text: str, rgb: tuple[int, int, int], scale: int = 3) -> None:
+    r, g, b = rgb
+    cx = x0
+    for ch in text.upper():
+        glyph = FONT_5X7.get(ch, FONT_5X7[" "])
+        for row_idx, row_bits in enumerate(glyph):
+            for col_idx in range(5):
+                if (row_bits >> (4 - col_idx)) & 1:
+                    for sy in range(scale):
+                        for sx in range(scale):
+                            px = cx + col_idx * scale + sx
+                            py = y0 + row_idx * scale + sy
+                            if 0 <= px < width and 0 <= py < height:
+                                off = (py * width + px) * 3
+                                buf[off] = r
+                                buf[off + 1] = g
+                                buf[off + 2] = b
+        cx += 6 * scale
+
+
+def generate_ticket_png(ticket_id: str, date_str: str, slot: str, out_path: Path | None = None) -> Path:
+    """Create a zero-dependency branded PNG ticket card for a confirmed ₹0 help call."""
+    width, height = 640, 320
+    buf = bytearray([15, 41, 66] * (width * height))  # Deep Navy #0F2942
+
+    # Gold border (4px) + Saffron/Gold/Green top bar (10px)
+    for y in range(height):
+        for x in range(width):
+            off = (y * width + x) * 3
+            if x < 5 or x >= width - 5 or y < 5 or y >= height - 5:
+                buf[off:off + 3] = bytes((250, 204, 21))
+            elif 5 <= y < 15:
+                if x < width // 3:
+                    buf[off:off + 3] = bytes((249, 115, 22))
+                elif x < (2 * width) // 3:
+                    buf[off:off + 3] = bytes((250, 204, 21))
+                else:
+                    buf[off:off + 3] = bytes((22, 163, 74))
+
+    _draw_text(buf, width, height, 32, 36, "SHRAMSAATHI SURAKSHA S.S.S.", (250, 204, 21), scale=3)
+    _draw_text(buf, width, height, 32, 82, "FREE HELP CALL CONFIRMED", (255, 255, 255), scale=3)
+    _draw_text(buf, width, height, 32, 146, f"TICKET: {ticket_id}", (249, 115, 22), scale=4)
+    _draw_text(buf, width, height, 32, 206, f"DATE: {date_str}   SLOT: {slot}", (220, 252, 231), scale=3)
+    _draw_text(buf, width, height, 32, 260, "FEE: RS 0 FREE   SOS: 112 - 1091", (203, 213, 225), scale=2)
+
+    raw_rows = bytearray()
+    stride = width * 3
+    for y in range(height):
+        raw_rows.append(0)
+        raw_rows.extend(buf[y * stride:(y + 1) * stride])
+
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", struct.pack("!IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + _png_chunk(b"IDAT", zlib.compress(bytes(raw_rows), 6))
+        + _png_chunk(b"IEND", b"")
+    )
+
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    target = out_path or (DATA_DIR / f"{ticket_id}.png")
+    target.write_bytes(png_bytes)
+    return target
+
+
+def get_or_upload_media(file_path: Path, phone_number_id: str, token: str) -> str | None:
+    """Upload an image/PDF to Meta /{PHONE_NUMBER_ID}/media and cache its media_id."""
+    if not token or not phone_number_id or not file_path.exists():
+        return None
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    cache = {}
+    if MEDIA_CACHE_FILE.exists():
+        try:
+            cache = json.loads(MEDIA_CACHE_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            cache = {}
+
+    key = str(file_path.resolve())
+    if key in cache:
+        return cache[key]
+
+    mime_type = mimetypes.guess_type(str(file_path))[0] or "application/octet-stream"
+    boundary = f"----SSSBoundary{uuid.uuid4().hex}"
+    body = bytearray()
+    body.extend(f"--{boundary}\r\nContent-Disposition: form-data; name=\"messaging_product\"\r\n\r\nwhatsapp\r\n".encode())
+    body.extend(f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{file_path.name}\"\r\nContent-Type: {mime_type}\r\n\r\n".encode())
+    body.extend(file_path.read_bytes())
+    body.extend(f"\r\n--{boundary}--\r\n".encode())
+
+    url = f"https://graph.facebook.com/v21.0/{phone_number_id}/media"
+    req = urllib.request.Request(
+        url,
+        data=bytes(body),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        res = json.loads(resp.read().decode("utf-8"))
+        media_id = res.get("id")
+        if media_id:
+            cache[key] = media_id
+            MEDIA_CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
+        return media_id
