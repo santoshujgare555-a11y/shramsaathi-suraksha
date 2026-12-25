@@ -1,8 +1,15 @@
 import {
   STATES,
-  TRANSLATIONS,
   getText,
 } from './i18n.js';
+import {
+  SITE_CONFIG,
+  getEffectiveWhatsAppNumber,
+  setLocalWhatsAppNumber,
+  buildWhatsAppUrl,
+  buildWhatsAppShareUrl,
+  getSiteIntegrationStatus,
+} from './config.js';
 import {
   BRAND,
   PILOT_AREAS,
@@ -25,15 +32,21 @@ import {
   loadState,
   saveState,
   resetState,
+  exportStateJson,
+  validateAndImportStateJson,
+  toCsv,
   maskMobile,
   maskMobileInText,
   nowTimestamp,
   todayDate,
   nextId,
   appendAudit,
+  getAdminPin,
+  setAdminPin,
 } from './storage.js';
 
 let state = loadState();
+let deferredInstallPrompt = null;
 let ui = {
   tab: 'home',
   regSubtab: 'worker',
@@ -41,13 +54,20 @@ let ui = {
   rulesSubtab: 'worker',
   areaFilter: 'सर्व',
   sectorFilter: 'सर्व',
+  jobSearch: '',
+  jobAreaFilter: 'सर्व',
+  jobSectorFilter: 'सर्व',
+  dirSearch: '',
   complaintSide: 'कामगार',
   prefillComplaint: null,
   selectedState: localStorage.getItem('sss_pref_state') || 'MH',
   lang: localStorage.getItem('sss_pref_lang') || 'mr',
   pendingWorkerPhoto: '',
+  pendingComplaintPhoto: '',
   generatedWorkerOtp: '',
   generatedEmployerOtp: '',
+  lastSosLocationText: '',
+  adminUnlocked: sessionStorage.getItem('sss_admin_unlocked') === '1',
 };
 
 const rootEl = document.getElementById('appRoot');
@@ -85,13 +105,89 @@ function closeModal() {
 }
 
 function copyText(text) {
+  const t = getText(ui.lang);
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(text)
-      .then(() => showToast('मजकूर कॉपी केला गेला!', 'ok'))
-      .catch(() => showToast('कृपया मजकूर मॅन्युअली निवडा आणि कॉपी करा.', 'err'));
+      .then(() => showToast(t.copySuccess, 'ok'))
+      .catch(() => showToast(t.copyFail, 'err'));
   } else {
-    showToast('कृपया मजकूर मॅन्युअली निवडा आणि कॉपी करा.', 'err');
+    showToast(t.copyFail, 'err');
   }
+}
+
+function downloadTextFile(filename, content, mime = 'text/plain;charset=utf-8') {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function openWhatsAppOfficialOrInfo(prefillText = '') {
+  const waNum = getEffectiveWhatsAppNumber();
+  const msg = prefillText || 'नमस्कार! मला श्रमसाथी सुरक्षा (S.S.S.) बाबत माहिती हवी आहे.';
+  if (waNum) {
+    window.open(buildWhatsAppUrl(waNum, msg), '_blank', 'noopener,noreferrer');
+    return;
+  }
+  showToast(getText(ui.lang).waNotConfigured, 'info');
+}
+
+function shareOnWhatsApp(text) {
+  window.open(buildWhatsAppShareUrl(text), '_blank', 'noopener,noreferrer');
+}
+
+function requestOneTapSosLocation(targetEl) {
+  if (!navigator.geolocation) {
+    showToast('या ब्राउझरमध्ये लोकेशन सुविधा उपलब्ध नाही.', 'err');
+    return;
+  }
+  if (targetEl) {
+    targetEl.innerHTML = '<div class="location-result">लोकेशन मिळवत आहे... कृपया परवानगी द्या.</div>';
+  }
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      const lat = pos.coords.latitude.toFixed(6);
+      const lng = pos.coords.longitude.toFixed(6);
+      const mapsUrl = `https://maps.google.com/?q=${lat},${lng}`;
+      const sosMsg = `🚨 आपत्कालीन मदत (श्रमसाथी सुरक्षा S.S.S.)!\nमला तात्काळ मदतीची गरज आहे.\nवेळ: ${nowTimestamp()}\nमाझे सध्याचे लोकेशन: ${mapsUrl}\nआपत्कालीन हेल्पलाइन: 112 / 1091 / 181`;
+      ui.lastSosLocationText = sosMsg;
+      appendAudit(state, 'SOS लोकेशन शेअर', 'वापरकर्त्याच्या संमतीने आपत्कालीन लोकेशन लिंक तयार केली.');
+      saveState(state);
+      const officialWa = getEffectiveWhatsAppNumber();
+      if (targetEl) {
+        targetEl.innerHTML = `
+          <div class="location-result">
+            <strong>📍 सध्याचे लोकेशन तयार आहे (फक्त तुम्ही शेअर केल्यावरच जाईल):</strong>
+            <div style="word-break:break-all;margin:4px 0;">
+              <a href="${esc(mapsUrl)}" target="_blank" rel="noopener noreferrer">${esc(mapsUrl)}</a>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+              <a class="btn btn-sm btn-whatsapp" href="${esc(buildWhatsAppShareUrl(sosMsg))}" target="_blank" rel="noopener noreferrer">📲 विश्वासू व्यक्तीला WhatsApp करा</a>
+              ${officialWa ? `<a class="btn btn-sm btn-navy" href="${esc(buildWhatsAppUrl(officialWa, sosMsg))}" target="_blank" rel="noopener noreferrer">💬 S.S.S. WhatsApp वर पाठवा</a>` : ''}
+              <button class="btn btn-sm btn-outline" type="button" data-copy-sos-loc>📋 लिंक कॉपी करा</button>
+            </div>
+          </div>
+        `;
+        targetEl.querySelector('[data-copy-sos-loc]')?.addEventListener('click', () => copyText(sosMsg));
+      }
+      showToast('आपत्कालीन लोकेशन लिंक तयार झाली!', 'ok');
+    },
+    (err) => {
+      const reason = err?.code === 1
+        ? 'लोकेशन परवानगी नाकारली आहे. कृपया ब्राउझर सेटिंगमध्ये परवानगी द्या.'
+        : 'लोकेशन मिळवता आले नाही. पुन्हा प्रयत्न करा किंवा थेट ११२ वर कॉल करा.';
+      if (targetEl) {
+        targetEl.innerHTML = `<div class="notice-box" style="margin-top:8px;background:#FEF2F2;border-color:#FCA5A5;">${esc(reason)}</div>`;
+      }
+      showToast(reason, 'err');
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+  );
 }
 
 function switchTab(tabName) {
@@ -162,10 +258,13 @@ function calcTotalAgreementPay(agr) {
 }
 
 function triggerSosModal() {
+  const t = getText(ui.lang);
+  const officialWa = getEffectiveWhatsAppNumber();
+  const baseSosMsg = `🚨 आपत्कालीन मदत (श्रमसाथी सुरक्षा S.S.S.)! वेळ: ${nowTimestamp()}. कृपया तात्काळ संपर्क साधा. हेल्पलाइन: 112 / 1091 / 181`;
   appendAudit(state, 'SOS मदत बटण', 'आपत्कालीन मदत व हेल्पलाइन पॅनेल उघडले.');
   saveState(state);
   openModal(
-    '🚨 तात्काळ महिला व कामगार सुरक्षा (24/7 SOS)',
+    t.sosModalTitle,
     `
       <div class="sos-banner">
         <div style="font-size:1.05rem;font-weight:800;margin-bottom:6px;">धोका जाणवल्यास काम तात्काळ थांबवा आणि सुरक्षित ठिकाणी जा.</div>
@@ -177,41 +276,165 @@ function triggerSosModal() {
         <a class="btn btn-primary" href="tel:181">📞 १८१ — महिला संरक्षण केंद्र</a>
         <a class="btn btn-green" href="tel:15100">📞 १५१०० — विधी सेवा (मोफत वकील)</a>
       </div>
+      <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-sm btn-whatsapp" id="sosShareLocationBtn" type="button">📍 माझे सध्याचे लोकेशन WhatsApp वर पाठवा</button>
+        <a class="btn btn-sm btn-outline" href="${esc(officialWa ? buildWhatsAppUrl(officialWa, baseSosMsg) : buildWhatsAppShareUrl(baseSosMsg))}" target="_blank" rel="noopener noreferrer">📲 WhatsApp संदेश</a>
+      </div>
+      <div id="sosLocationBox"></div>
       <div class="notice-box" style="margin-top:12px;">
         <strong>महाराष्ट्र कामगार विभाग:</strong> 022-22025607 • <strong>ई-श्रम हेल्पलाइन:</strong> 14434
       </div>
       <button class="btn btn-outline" id="gotoSafetyFromSos" type="button">सुरक्षित प्रवास / गोपनीय POSH तक्रार विभागात जा</button>
     `
   );
+  document.getElementById('sosShareLocationBtn')?.addEventListener('click', () => {
+    requestOneTapSosLocation(document.getElementById('sosLocationBox'));
+  });
   document.getElementById('gotoSafetyFromSos')?.addEventListener('click', () => {
     closeModal();
     switchTab('safety');
   });
 }
 
-function showAssistantModal() {
-  openModal(
-    '💬 श्रमसाथी सहाय्यक (माहिती व मार्गदर्शन)',
-    `
-      <div class="notice-box">
-        <strong>टीप:</strong> हा सहाय्यक तुम्हाला तुमचे हक्क, डिजिटल करार, रात्रीच्या सुरक्षेचे नियम आणि तक्रार मसुद्याबाबत सामान्य माहिती देतो. तो कायदेशीर निर्णय देत नाही किंवा मानवी तपासणीची जागा घेत नाही.
+function localizeSector(name, t = getText(ui.lang)) {
+  return (t.sectorNames && t.sectorNames[name]) || name;
+}
+
+function renderHelplineStrip(t = getText(ui.lang)) {
+  const items = Array.isArray(t.helplineItems) ? t.helplineItems : [];
+  if (items.length === 0) return '';
+  return `
+    <div class="helpline-strip" role="region" aria-label="${esc(t.helplinesTitle)}">
+      <div class="helpline-strip-title">${esc(t.helplinesTitle)}</div>
+      <div class="helpline-pills">
+        ${items.map((h) => `
+          <a class="helpline-pill" href="tel:${esc(h.num.replace(/[^0-9+]/g, ''))}">
+            <span class="helpline-pill-num">📞 ${esc(h.num)}</span>
+            <span class="helpline-pill-lbl">${esc(h.label)}</span>
+          </a>
+        `).join('')}
       </div>
+    </div>
+  `;
+}
+
+function renderDemoNotice(t = getText(ui.lang)) {
+  return `
+    <div class="demo-disclaimer-bar">
+      <span class="badge tier-primary" style="flex-shrink:0;">${esc(t.demoNoticeBadge)}</span>
+      <span>${esc(t.demoNoticeText)}</span>
+    </div>
+  `;
+}
+
+function answerAssistantQuery(rawQuery, lang) {
+  const q = String(rawQuery || '').toLowerCase().trim();
+  const isEn = lang === 'en';
+  const isHi = lang === 'hi';
+
+  if (/वेतन|मजूर|मजूरी|किमान|मजूरी|पगार|minimum|wage|salary|pay|paisa|पैसे|कमाई/.test(q) && /किमान|minimum|rate|दर|किती|kitna|rules|नियम/.test(q)) {
+    if (isEn) return 'Under the Code on Wages, 2019 & Maharashtra Minimum Wages rules, every worker is legally entitled to scheduled minimum wages based on skill/sector, plus overtime pay for work beyond 8 hours with prior consent. See "Admin → Rules & Laws" or file a shortfall draft in Grievance.';
+    if (isHi) return 'Code on Wages, 2019 व राज्य न्यूनतम वेतन नियमों के अनुसार क्षेत्र व कौशल (अकुशल/अर्धकुशल/कुशल) के हिसाब से तय न्यूनतम वेतन और 8 घंटे से अधिक काम पर अलग ओवरटाइम मिलना कानूनी अधिकार है।';
+    return 'Code on Wages, 2019 व महाराष्ट्र किमान वेतन नियमांनुसार प्रत्येक कामगाराला क्षेत्र व कौशल्याप्रमाणे किमान वेतन आणि ८ तासांपेक्षा जास्त कामासाठी ओव्हरटाइम मिळणे हा कायदेशीर हक्क आहे.';
+  }
+
+  if (/रोख|थकीत|थकबाकी|बाकी|due|unpaid|pending|withheld|not paid|delay|अटक|रोका|नहीं दिया/.test(q)) {
+    if (isEn) return 'Wages for completed work cannot be arbitrarily withheld over middleman/contractor disputes. Go to "Grievance & Legal", register your complaint (attach payment/attendance proof), and generate a ready Labour Dept. Legal Draft or dial 15100 for free legal aid.';
+    if (isHi) return 'किए गए काम का वेतन मध्यस्थ या ठेकेदार के विवाद में मनमाने ढंग से नहीं रोका जा सकता। तुरंत "शिकायत व कानून" टैब में शिकायत दर्ज कर श्रम विभाग ड्राफ्ट तैयार करें या 15100 (निशुल्क कानूनी मदद) पर कॉल करें।';
+    return 'प्रत्यक्ष केलेल्या कामाचा पगार मध्यस्थाच्या वादात मनमानीपणे रोखता येत नाही. तात्काळ "तक्रार व कायदा" टॅबमध्ये पुरावासह तक्रार नोंदवा व कामगार विभाग मसुदा तयार करा, किंवा मोफत कायदेशीर मदतीसाठी १५१०० वर कॉल करा.';
+  }
+
+  if (/ओव्हर|overtime|ओवरटाइम|तास|extra|जास्त|hours|अतिरिक्त/.test(q)) {
+    if (isEn) return 'Extra work beyond agreed shift hours requires separate worker consent and overtime payment. In Digital Contracts, employers record each overtime hour (+1 hr button) so total payable updates transparently.';
+    if (isHi) return 'तय शिफ्ट समय से अधिक काम के लिए कामगार की अलग सहमति व प्रति घंटे ओवरटाइम दर अनिवार्य है। डिजिटल अनुबंध में +1 घंटा बटन से पारदर्शी हिसाब रखा जाता है।';
+    return 'ठरलेल्या शिफ्ट वेळेपेक्षा जास्त कामासाठी कामगाराची स्वतंत्र संमती व प्रति तास ओव्हरटाइम दर आवश्यक असतो. डिजिटल करारात "+1 तास ओव्हरटाइम" बटनाने पारदर्शक हिशोब नोंदवला जातो.';
+  }
+
+  if (/रात्र|रात्री|night|महिला|women|posh|छळ|सतावण|harass|safe|सुरक्षा|1091|181|112|cab|पिकअप|ड्रॉप/.test(q)) {
+    if (isEn) return 'For women on late/night shifts (9:30 PM – 7:00 AM where applicable), explicit opt-in consent, verified pickup-drop cab/driver details, lighting & washroom facilities are mandatory. Use "Women Safety" tab to log rides, share live location via WhatsApp, or dial 112 / 1091 / 181 immediately.';
+    if (isHi) return 'रात्रि शिफ्ट (रात 9:30 से सुबह 7) में महिलाओं की स्पष्ट सहमति, सुरक्षित पिकअप-ड्रॉप वाहन/ड्राइवर सत्यापन व बुनियादी सुविधाएं आवश्यक हैं। "महिला सुरक्षा" टैब से लोकेशन शेयर करें या तुरंत 112 / 1091 / 181 पर कॉल करें।';
+    return 'रात्रीच्या शिफ्टमध्ये महिला कामगारांची स्वेच्छेने लेखी संमती, वाहन-चालक पडताळणीसह सुरक्षित पिकअप-ड्रॉप व स्वच्छतागृह सुविधा आवश्यक असतात. असुरक्षित वाटल्यास ११२ / १०९१ / १८१ वर कॉल करा किंवा "महिला सुरक्षा" टॅबमधून लोकेशन शेअर करा.';
+  }
+
+  if (/करार|contract|agreement|sss\/job|अटी|terms|हजेरी|attendance/.test(q)) {
+    if (isEn) return 'Every work engagement can create a 13-point Digital Contract (SSS/JOB) fixing wages, shift hours, meal breaks, overtime rate, transport & due date before work starts, with individual worker consent and check-in/check-out records.';
+    if (isHi) return 'काम शुरू होने से पहले 13-बिंदु डिजिटल अनुबंध (SSS/JOB) बनाकर वेतन, समय, भोजन/ब्रेक, ओवरटाइम दर व भुगतान तारीख तय की जाती है, जिसमें हर कामगार की अलग सहमति दर्ज होती है।';
+    return 'काम सुरू होण्याआधी १३-मुद्द्यांचा डिजिटल करार (SSS/JOB) तयार करून वेतन, वेळ, जेवण, ओव्हरटाइम दर व प्रवास निश्चित करता येतो; दोन्ही पक्षांच्या स्वतंत्र संमती व हजेरीसह तो पुरावा म्हणून वापरता येतो.';
+  }
+
+  if (/ई-?श्रम|eshram|14434|15100|योजना|scheme|bocw|id|ओळखपत्र|पहचान|card|नोंदणी|register/.test(q)) {
+    if (isEn) return 'Worker registration on ShramSaathi Suraksha is 100% free — after registering you can download a PNG Digital ID Card with photo. For Govt schemes: e-Shram helpline is 14434 (eshram.gov.in) and free legal aid is 15100.';
+    if (isHi) return 'श्रमसाथी सुरक्षा पर कामगार पंजीकरण 100% मुफ्त है और तुरंत फोटो सहित PNG डिजिटल पहचान पत्र मिलता है। ई-श्रम मदद 14434 (eshram.gov.in) और मुफ्त कानूनी सहायता 15100 पर उपलब्ध है।';
+    return 'श्रमसाथी सुरक्षा वर कामगार नोंदणी पूर्णपणे मोफत आहे व फोटोसह PNG डिजिटल ओळखपत्र डाउनलोड करता येते. सरकारी योजनांसाठी ई-श्रम हेल्पलाइन १४४३४ (eshram.gov.in) व मोफत कायदेशीर मदत १५१०० वर उपलब्ध आहे.';
+  }
+
+  if (isEn) {
+    return 'I can help with: Minimum Wages, Unpaid Salary, Overtime rules, Night Shift Women Safety (112/1091/181), Digital Contracts, Digital ID Cards, and e-Shram (14434) / Free Legal Aid (15100). Try typing one of these topics!';
+  }
+  if (isHi) {
+    return 'मैं न्यूनतम वेतन, बकाया पगार, ओवरटाइम, रात्रि महिला सुरक्षा (112/1091/181), डिजिटल अनुबंध, पहचान पत्र और ई-श्रम (14434) / मुफ्त कानूनी मदद (15100) पर जानकारी दे सकता हूँ। कृपया इनमें से कोई विषय लिखें!';
+  }
+  return 'मी किमान वेतन, थकीत पगार, ओव्हरटाइम, रात्रीची महिला सुरक्षा (११२/१०९१/१८१), डिजिटल करार, ओळखपत्र आणि ई-श्रम (१४४३४) / मोफत कायदेशीर मदत (१५१००) बाबत माहिती देऊ शकतो. कृपया यापैकी विषय लिहून विचारा!';
+}
+
+function showAssistantModal() {
+  const t = getText(ui.lang);
+  openModal(
+    t.assistantModalTitle,
+    `
+      <div class="notice-box">${esc(t.asstDisclaimer)}</div>
+      <div class="asst-chat-box" id="asstChatBox">
+        <div class="asst-msg asst-msg-bot">${esc(t.asstWelcome)}</div>
+      </div>
+      <form class="asst-input-row" id="asstChatForm">
+        <input id="asstQueryInput" type="text" required placeholder="${esc(t.asstChatPlaceholder)}" autocomplete="off" />
+        <button class="btn btn-sm btn-primary" type="submit">${esc(t.asstSendBtn)}</button>
+      </form>
+      <div style="font-size:0.8rem;font-weight:700;color:var(--navy);margin-bottom:6px;">${esc(t.asstFaqHeading)}</div>
       <div id="faqList">
         ${ASSISTANT_FAQS.map((f, idx) => `
           <button class="faq-btn" data-faq-idx="${idx}" type="button">❓ ${esc(f.q)}</button>
         `).join('')}
       </div>
-      <div id="faqAnswerBox" class="item-card" style="display:none;background:#FFF7ED;border-color:#FDBA74;"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+        <button class="btn btn-sm btn-whatsapp" id="assistantWaBtn" type="button">${esc(t.waBtnLabel)}</button>
+        <button class="btn btn-sm btn-outline" id="assistantGotoGrievance" type="button">${esc(t.asstGrievanceBtn)}</button>
+      </div>
     `
   );
+
+  const chatBox = document.getElementById('asstChatBox');
+  const appendMsg = (text, who) => {
+    if (!chatBox) return;
+    const div = document.createElement('div');
+    div.className = `asst-msg ${who === 'user' ? 'asst-msg-user' : 'asst-msg-bot'}`;
+    div.textContent = text;
+    chatBox.appendChild(div);
+    chatBox.scrollTop = chatBox.scrollHeight;
+  };
+
+  document.getElementById('asstChatForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const inp = document.getElementById('asstQueryInput');
+    const qText = (inp?.value || '').trim();
+    if (!qText) return;
+    appendMsg(qText, 'user');
+    inp.value = '';
+    appendMsg(answerAssistantQuery(qText, ui.lang), 'bot');
+  });
+
   modalBodyEl.querySelectorAll('[data-faq-idx]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const f = ASSISTANT_FAQS[Number(btn.dataset.faqIdx)];
-      const box = document.getElementById('faqAnswerBox');
-      if (!f || !box) return;
-      box.style.display = 'block';
-      box.innerHTML = `<strong>उत्तर:</strong><p style="margin:6px 0 0;font-size:0.88rem;">${esc(f.a)}</p>`;
+      if (!f) return;
+      appendMsg(f.q, 'user');
+      appendMsg(f.a, 'bot');
     });
+  });
+  document.getElementById('assistantWaBtn')?.addEventListener('click', () => openWhatsAppOfficialOrInfo());
+  document.getElementById('assistantGotoGrievance')?.addEventListener('click', () => {
+    closeModal();
+    switchTab('grievance');
   });
 }
 
@@ -267,7 +490,7 @@ function loadImg(src) {
   return new Promise((resolve) => {
     if (!src) return resolve(null);
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (!String(src).startsWith('data:')) img.crossOrigin = 'anonymous';
     img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
     img.src = src;
@@ -352,24 +575,24 @@ async function downloadIdCardPng(w) {
   ctx.font = 'bold 20px sans-serif';
   ctx.fillText(w.id, 78, 430);
 
-  // Worker Details
+  // Worker Details (maxWidth prevents clipping on long names/skills)
   ctx.fillStyle = '#FFFFFF';
   ctx.font = 'bold 34px sans-serif';
-  ctx.fillText(w.name, 260, 202);
+  ctx.fillText(String(w.name || ''), 260, 202, 620);
 
   ctx.fillStyle = '#FDE68A';
   ctx.font = 'bold 22px sans-serif';
-  ctx.fillText(`${w.skill}`, 260, 238);
+  ctx.fillText(`${w.skill || ''}`, 260, 238, 620);
 
   ctx.fillStyle = 'rgba(255,255,255,0.09)';
   ctx.fillRect(260, 260, 622, 182);
 
   ctx.fillStyle = '#E5E7EB';
   ctx.font = '21px sans-serif';
-  ctx.fillText(`कार्यक्षेत्र: ${w.sector}`, 280, 298);
-  ctx.fillText(`परिसर: ${w.area}   |   लिंग: ${w.gender}   |   वय: ${w.age}   |   रेटिंग: ★ ${w.rating}`, 280, 336);
-  ctx.fillText(`मोबाईल: ${w.mobile}   |   नोंदणी दिनांक: ${w.createdAt || todayDate()}`, 280, 374);
-  ctx.fillText(`आपत्कालीन संपर्क: ${maskMobileInText(w.emergencyContact)}`, 280, 412);
+  ctx.fillText(`कार्यक्षेत्र: ${w.sector || ''}`, 280, 298, 584);
+  ctx.fillText(`परिसर: ${w.area || ''}   |   लिंग: ${w.gender || ''}   |   वय: ${w.age || ''}   |   रेटिंग: ★ ${w.rating ?? 5}`, 280, 336, 584);
+  ctx.fillText(`मोबाईल: ${w.mobile || ''}   |   नोंदणी दिनांक: ${w.createdAt || todayDate()}`, 280, 374, 584);
+  ctx.fillText(`आपत्कालीन संपर्क: ${maskMobileInText(w.emergencyContact)}`, 280, 412, 584);
 
   // Footer
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
@@ -388,9 +611,10 @@ async function downloadIdCardPng(w) {
 function showWorkerIdCardModal(workerId) {
   const w = state.workers.find((x) => x.id === workerId);
   if (!w) return;
+  const t = getText(ui.lang);
   const initialChar = esc(String(w.name || 'S').trim().charAt(0).toUpperCase());
   openModal(
-    `डिजिटल कामगार ओळखपत्र (Visiting Card) — ${w.id}`,
+    `${t.idCardModalTitle} — ${w.id}`,
     `
       <div class="visiting-id-card">
         <div class="visiting-id-stripe"></div>
@@ -434,6 +658,8 @@ function showWorkerIdCardModal(workerId) {
 
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
         <button class="btn btn-primary btn-sm" id="downloadCardPngBtn" type="button">⬇️ कार्ड डाउनलोड करा (PNG)</button>
+        <button class="btn btn-whatsapp btn-sm" id="shareIdCardWaBtn" type="button">📲 WhatsApp वर शेअर</button>
+        <button class="btn btn-outline btn-sm" id="printIdCardBtn" type="button">🖨️ प्रिंट</button>
         <label class="btn btn-navy btn-sm" style="cursor:pointer;">
           📷 फोटो जोडा / बदला
           <input type="file" id="modalPhotoUpload" accept="image/*" style="display:none;" />
@@ -445,6 +671,11 @@ function showWorkerIdCardModal(workerId) {
   );
 
   document.getElementById('downloadCardPngBtn')?.addEventListener('click', () => downloadIdCardPng(w));
+  document.getElementById('printIdCardBtn')?.addEventListener('click', () => window.print());
+  document.getElementById('shareIdCardWaBtn')?.addEventListener('click', () => {
+    const summary = `श्रमसाथी सुरक्षा (S.S.S.) डिजिटल ओळखपत्र\nID: ${w.id}\nनाव: ${w.name}\nकौशल्य: ${w.skill}\nकार्यक्षेत्र: ${w.sector}\nपरिसर: ${w.area}\nसंपर्क (सुरक्षित): ${w.mobile}\nसाइट: ${SITE_CONFIG.siteUrl}`;
+    shareOnWhatsApp(summary);
+  });
   document.getElementById('editFromIdCardBtn')?.addEventListener('click', () => showEditWorkerModal(w.id, true));
   document.getElementById('modalPhotoUpload')?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
@@ -741,11 +972,20 @@ function showFullContractModal(agrId) {
     `
       <pre class="draft-pre">${esc(txt)}</pre>
       <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
-        <button class="btn btn-primary" id="copyContractBtn" type="button">करार प्रत कॉपी करा</button>
+        <button class="btn btn-primary btn-sm" id="copyContractBtn" type="button">📋 करार प्रत कॉपी करा</button>
+        <button class="btn btn-whatsapp btn-sm" id="shareContractWaBtn" type="button">📲 WhatsApp वर शेअर</button>
+        <button class="btn btn-navy btn-sm" id="downloadContractBtn" type="button">⬇️ डाउनलोड (.txt)</button>
+        <button class="btn btn-outline btn-sm" id="printContractBtn" type="button">🖨️ प्रिंट</button>
       </div>
     `
   );
   document.getElementById('copyContractBtn')?.addEventListener('click', () => copyText(txt));
+  document.getElementById('shareContractWaBtn')?.addEventListener('click', () => shareOnWhatsApp(txt));
+  document.getElementById('downloadContractBtn')?.addEventListener('click', () => {
+    downloadTextFile(`${agr.id.replace(/\//g, '-')}.txt`, txt);
+    showToast('करार प्रत डाउनलोड झाली!', 'ok');
+  });
+  document.getElementById('printContractBtn')?.addEventListener('click', () => window.print());
 }
 
 /* ---------------- RENDERERS ---------------- */
@@ -753,13 +993,16 @@ function showFullContractModal(agrId) {
 function applyChromeLanguage() {
   const t = getText(ui.lang);
   document.documentElement.lang = ui.lang;
+  if (t.pageTitle) document.title = t.pageTitle;
   const titleEl = document.getElementById('hdrBrandTitle');
   const subEl = document.getElementById('hdrBrandSub');
   const asstEl = document.getElementById('assistantBtn');
+  const installEl = document.getElementById('installPwaBtn');
   const sosEl = document.getElementById('topSosBtn');
   if (titleEl) titleEl.textContent = t.brandTitle;
   if (subEl) subEl.textContent = t.brandSub;
   if (asstEl) asstEl.textContent = t.assistantBtn;
+  if (installEl) installEl.textContent = t.installBtn;
   if (sosEl) sosEl.textContent = t.sosBtn;
 
   document.querySelectorAll('#desktopNav .nav-btn').forEach((btn) => {
@@ -781,6 +1024,37 @@ function applyChromeLanguage() {
   }
   const langSel = document.getElementById('langSelector');
   if (langSel) langSel.value = ui.lang;
+
+  renderFooter();
+}
+
+function renderFooter() {
+  const footerEl = document.getElementById('siteFooter');
+  if (!footerEl) return;
+  const t = getText(ui.lang);
+  footerEl.innerHTML = `
+    <div class="footer-inner">
+      <div style="font-weight:700;color:var(--navy);">${esc(t.footerBanner)}</div>
+      <div>${esc(t.footerDisclaimer)}</div>
+      <div class="footer-links">
+        <button class="btn btn-sm btn-danger" type="button" id="ftrSosBtn">${esc(t.footerSosBtn)}</button>
+        <button class="btn btn-sm btn-whatsapp" type="button" id="ftrWaBtn">${esc(t.waBtnLabel)}</button>
+        <button class="btn btn-sm btn-outline" type="button" id="ftrPrivacyBtn">${esc(t.footerPrivacyBtn)}</button>
+        <button class="btn btn-sm btn-outline" type="button" id="ftrLegalBtn">${esc(t.footerLegalBtn)}</button>
+      </div>
+      <div class="footer-meta">
+        <span>${esc(t.footerLocalNote)}</span>
+        <span>${esc(t.brandTitle)} (S.S.S.) • v${esc(SITE_CONFIG.version)}</span>
+      </div>
+    </div>
+  `;
+  document.getElementById('ftrSosBtn')?.addEventListener('click', triggerSosModal);
+  document.getElementById('ftrWaBtn')?.addEventListener('click', () => openWhatsAppOfficialOrInfo());
+  document.getElementById('ftrPrivacyBtn')?.addEventListener('click', showRulesAndPrivacyModal);
+  document.getElementById('ftrLegalBtn')?.addEventListener('click', () => {
+    ui.adminSubtab = 'legal';
+    switchTab('admin');
+  });
 }
 
 function renderHome() {
@@ -803,11 +1077,12 @@ function renderHome() {
         <div>
           <span class="hero-badge">${esc(t.brandTitle)} • ${esc(stateDisplay)} (${esc(t.pilotPill)})</span>
           <h1>${esc(t.slogan)}</h1>
-          <p>${esc(t.mainMsg)} कामगार आणि मालक दोघांसाठी नोंदणी, डिजिटल करार, हजेरी, वेतन नोंदी, ओव्हरटाइम, महिला सुरक्षा व न्याय्य तक्रार निवारण मंच (मराठी • हिन्दी • English).</p>
+          <p>${esc(t.mainMsg)} ${esc(t.heroDesc)}</p>
           <div class="hero-cta">
             <button class="btn btn-primary" data-goto="register" data-sub="worker" type="button">${esc(t.ctaWorker)}</button>
             <button class="btn btn-outline-light" data-goto="register" data-sub="employer" type="button">${esc(t.ctaEmployer)}</button>
             <button class="btn btn-green" data-goto="jobs" type="button">${esc(t.ctaJobs)}</button>
+            <button class="btn btn-whatsapp" id="homeWaBtn" type="button">${esc(t.waBtnLabel)}</button>
           </div>
         </div>
         <div class="poster-card">
@@ -827,7 +1102,7 @@ function renderHome() {
         <div class="kpi-label">${esc(t.kpiEmployers)}</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-num">${state.agreements.length} <span style="font-size:0.85rem;color:var(--green);">(${paidCount} पेड)</span></div>
+        <div class="kpi-num">${state.agreements.length} <span style="font-size:0.85rem;color:var(--green);">(${paidCount} ${esc(t.paidSuffix)})</span></div>
         <div class="kpi-label">${esc(t.kpiAgreements)}</div>
       </div>
       <div class="kpi-card">
@@ -837,12 +1112,11 @@ function renderHome() {
     </div>
 
     <div class="pillars">
-      <div class="pillar">🛡️ महिला सुरक्षा हीच प्राधान्य</div>
-      <div class="pillar">⚖️ कायदेशीर संरक्षण व मसुदा</div>
-      <div class="pillar">🤝 पारदर्शक डिजिटल करार</div>
-      <div class="pillar">📞 24/7 SOS हेल्पलाइन</div>
-      <div class="pillar">🌐 मराठी • हिन्दी • English</div>
+      ${t.pillars.map((p) => `<div class="pillar">${esc(p)}</div>`).join('')}
     </div>
+
+    ${renderHelplineStrip(t)}
+    ${renderDemoNotice(t)}
 
     <div class="card">
       <div class="card-title">
@@ -852,7 +1126,7 @@ function renderHome() {
         ${SECTORS.map((s) => `
           <div class="item-card" style="margin:0;">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;gap:6px;">
-              <strong>${esc(s.id)} ${esc(s.name)}</strong>
+              <strong>${esc(s.id)} ${esc(localizeSector(s.name, t))}</strong>
               <span class="badge ${s.phase.includes('पायलट') ? 'tier-inst' : 'tier-primary'}">${esc(s.phase)}</span>
             </div>
             <div style="font-size:0.82rem;color:var(--muted);">${esc(s.roles.join(', '))}</div>
@@ -863,28 +1137,28 @@ function renderHome() {
 
     <div class="card">
       <div class="card-title">
-        <span>सक्रिय डिजिटल करार (${filteredAgreements.length})</span>
-        <button class="btn btn-sm btn-navy" data-goto="agreements" type="button">सर्व करार व वेतन पहा →</button>
+        <span>${esc(t.activeAgreementsTitle)} (${filteredAgreements.length})</span>
+        <button class="btn btn-sm btn-navy" data-goto="agreements" type="button">${esc(t.viewAllAgreementsBtn)}</button>
       </div>
       <div class="form-grid form-grid-2" style="margin-bottom:12px;">
         <div class="field">
-          <label for="homeAreaFilter">जिल्हा / परिसर (संपूर्ण महाराष्ट्र व भारत)</label>
+          <label for="homeAreaFilter">${esc(t.filterAreaLabel)}</label>
           <select id="homeAreaFilter">
-            <option value="सर्व" ${ui.areaFilter === 'सर्व' ? 'selected' : ''}>सर्व परिसर (महाराष्ट्र व भारत)</option>
+            <option value="सर्व" ${ui.areaFilter === 'सर्व' ? 'selected' : ''}>${esc(t.filterAreaAll)}</option>
             ${PILOT_AREAS.map((a) => `<option value="${esc(a)}" ${ui.areaFilter === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}
           </select>
         </div>
         <div class="field">
-          <label for="homeSectorFilter">कामाचे क्षेत्र</label>
+          <label for="homeSectorFilter">${esc(t.filterSectorLabel)}</label>
           <select id="homeSectorFilter">
-            <option value="सर्व" ${ui.sectorFilter === 'सर्व' ? 'selected' : ''}>सर्व कार्यक्षेत्रे</option>
-            ${SECTORS.map((s) => `<option value="${esc(s.name)}" ${ui.sectorFilter === s.name ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
+            <option value="सर्व" ${ui.sectorFilter === 'सर्व' ? 'selected' : ''}>${esc(t.filterSectorAll)}</option>
+            ${SECTORS.map((s) => `<option value="${esc(s.name)}" ${ui.sectorFilter === s.name ? 'selected' : ''}>${esc(localizeSector(s.name, t))}</option>`).join('')}
           </select>
         </div>
       </div>
 
       ${filteredAgreements.length === 0
-        ? '<p style="color:var(--muted);">निवडलेल्या फिल्टरमध्ये सध्या करार उपलब्ध नाहीत.</p>'
+        ? `<p style="color:var(--muted);">${esc(t.noFilteredAgreements)}</p>`
         : filteredAgreements.map((agr) => {
             const pay = calcTotalAgreementPay(agr);
             return `
@@ -899,8 +1173,8 @@ function renderHome() {
                 <div class="meta-row">
                   <span>📍 ${esc(agr.area)}</span>
                   <span>📅 ${esc(agr.workDate)} (${esc(agr.startTime)}–${esc(agr.endTime)})</span>
-                  <span>👷 ${agr.workerCount} कामगार</span>
-                  <span>💰 एकूण ₹${pay.total.toLocaleString('en-IN')}</span>
+                  <span>👷 ${agr.workerCount} ${esc(t.workersWord)}</span>
+                  <span>💰 ${esc(t.totalWord)} ₹${pay.total.toLocaleString('en-IN')}</span>
                 </div>
               </div>
             `;
@@ -914,7 +1188,7 @@ function renderHome() {
           <div class="item-card" style="margin:0;">
             <strong>${esc(ws.name)}</strong>
             <p style="font-size:0.83rem;color:var(--muted);margin:4px 0 8px;">${esc(ws.desc)}</p>
-            <a href="${esc(ws.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline">अधिकृत माहिती ↗</a>
+            <a href="${esc(ws.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline">${esc(t.officialInfoBtn)}</a>
           </div>
         `).join('')}
       </div>
@@ -922,12 +1196,55 @@ function renderHome() {
   `;
 }
 
+function getFilteredJobs() {
+  const q = ui.jobSearch.trim().toLowerCase();
+  return state.jobPosts.filter((jp) => {
+    const areaOk = ui.jobAreaFilter === 'सर्व' || jp.area === ui.jobAreaFilter;
+    const secOk = ui.jobSectorFilter === 'सर्व' || jp.sector === ui.jobSectorFilter;
+    const qOk = !q || `${jp.id} ${jp.title} ${jp.employerName} ${jp.area} ${jp.sector} ${jp.wage}`.toLowerCase().includes(q);
+    return areaOk && secOk && qOk;
+  });
+}
+
+function renderJobListItems() {
+  const jobs = getFilteredJobs();
+  if (jobs.length === 0) {
+    return '<p style="color:var(--muted);">निवडलेल्या शोधात सध्या रोजगार जाहिराती नाहीत.</p>';
+  }
+  return jobs.map((jp) => `
+    <div class="item-card" style="background:#fff;">
+      <div class="item-head">
+        <div>
+          <strong>${esc(jp.title)}</strong>
+          <div style="font-size:0.8rem;color:var(--muted);">${esc(jp.id)} • ${esc(jp.employerName)}</div>
+        </div>
+        <span class="badge badge-ok">${esc(jp.status)}</span>
+      </div>
+      <div class="meta-row">
+        <span>📍 ${esc(jp.area)}</span>
+        <span>🏷️ ${esc(jp.sector)}</span>
+        <span>📅 ${esc(jp.workDate)} (${esc(jp.shiftTime)})</span>
+        <span>💰 <strong>${esc(jp.wage)}</strong></span>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px;">
+        <button class="btn btn-sm btn-primary" data-apply-job="${esc(jp.id)}" type="button">काम स्वीकारा / अर्ज (${jp.applicants.length})</button>
+        <button class="btn btn-sm btn-whatsapp" data-share-job="${esc(jp.id)}" type="button">📲 शेअर</button>
+        <button class="btn btn-sm btn-outline" data-goto="agreements" type="button">करार →</button>
+        <button class="btn btn-sm btn-danger" data-del-job="${esc(jp.id)}" type="button" title="जाहिरात काढा">🗑️</button>
+      </div>
+    </div>
+  `).join('');
+}
+
 function renderJobs() {
+  const t = getText(ui.lang);
+  const filtered = getFilteredJobs();
   return `
+    ${renderDemoNotice(t)}
     <div class="grid-2">
       <div class="card">
         <div class="card-title">
-          <span>कामाची जाहिरात प्रसिद्ध करा (मालक विभाग)</span>
+          <span>${esc(t.jobsPostHeading)}</span>
           <span class="badge tier-primary">नोंदणी अनिवार्य</span>
         </div>
         <form id="newJobPostForm" class="form-grid">
@@ -970,30 +1287,81 @@ function renderJobs() {
             <label>ठरलेले वेतन व सुविधा *</label>
             <input name="wage" required placeholder="उदा. ₹900/दिवस + जेवण + वाहतूक" />
           </div>
-          <button type="submit" class="btn btn-navy">कामाची जाहिरात प्रसिद्ध करा</button>
+          <button type="submit" class="btn btn-navy">${esc(t.jobsSubmitBtn)}</button>
         </form>
       </div>
 
       <div class="card">
-        <div class="card-title"><span>उपलब्ध रोजगार संधी (${state.jobPosts.length})</span></div>
-        ${state.jobPosts.map((jp) => `
-          <div class="item-card" style="background:#fff;">
+        <div class="card-title"><span id="jobsCountHeading">${esc(t.jobsListHeading)} (${filtered.length})</span></div>
+        <div class="filter-bar">
+          <input id="jobSearchInput" type="search" value="${esc(ui.jobSearch)}" placeholder="${esc(t.jobSearchPlaceholder)}" aria-label="${esc(t.jobsListHeading)}" />
+          <select id="jobAreaFilter" aria-label="${esc(t.filterAreaLabel)}">
+            <option value="सर्व" ${ui.jobAreaFilter === 'सर्व' ? 'selected' : ''}>${esc(t.filterAreaAll)}</option>
+            ${PILOT_AREAS.map((a) => `<option value="${esc(a)}" ${ui.jobAreaFilter === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}
+          </select>
+          <select id="jobSectorFilter" aria-label="${esc(t.filterSectorLabel)}">
+            <option value="सर्व" ${ui.jobSectorFilter === 'सर्व' ? 'selected' : ''}>${esc(t.filterSectorAll)}</option>
+            ${SECTORS.map((s) => `<option value="${esc(s.name)}" ${ui.jobSectorFilter === s.name ? 'selected' : ''}>${esc(localizeSector(s.name, t))}</option>`).join('')}
+          </select>
+        </div>
+        <div id="jobsListWrap">${renderJobListItems()}</div>
+      </div>
+    </div>
+  `;
+}
+
+function renderDirectoryLists() {
+  const q = ui.dirSearch.trim().toLowerCase();
+  const workers = state.workers.filter((w) => !q || `${w.id} ${w.name} ${w.skill} ${w.sector} ${w.area}`.toLowerCase().includes(q));
+  const employers = state.employers.filter((e) => !q || `${e.id} ${e.orgName} ${e.ownerName} ${e.sector} ${e.area}`.toLowerCase().includes(q));
+  return `
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title"><span>नोंदणीकृत कामगार (${workers.length})</span></div>
+        ${workers.length === 0 ? '<p style="color:var(--muted);">शोधाशी जुळणारे कामगार आढळले नाहीत.</p>' : workers.map((w) => `
+          <div class="item-card">
             <div class="item-head">
               <div>
-                <strong>${esc(jp.title)}</strong>
-                <div style="font-size:0.8rem;color:var(--muted);">${esc(jp.id)} • ${esc(jp.employerName)}</div>
+                <strong>${esc(w.name)}</strong> <span style="font-size:0.78rem;color:var(--muted);">(${esc(w.id)})</span>
+                <div style="font-size:0.82rem;color:var(--navy);">${esc(w.sector)} — ${esc(w.skill)}</div>
               </div>
-              <span class="badge badge-ok">${esc(jp.status)}</span>
+              ${tierBadge(w.tier)}
             </div>
             <div class="meta-row">
-              <span>📍 ${esc(jp.area)}</span>
-              <span>🏷️ ${esc(jp.sector)}</span>
-              <span>📅 ${esc(jp.workDate)} (${esc(jp.shiftTime)})</span>
-              <span>💰 <strong>${esc(jp.wage)}</strong></span>
+              <span>📍 ${esc(w.area)}</span>
+              <span>📱 ${esc(w.mobile)}</span>
+              <span>💰 ₹${Number(w.expectedWage).toLocaleString('en-IN')}/${esc(w.wageUnit || 'दिवस')}</span>
+              <span>⭐ ${esc(w.rating)}</span>
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;">
-              <button class="btn btn-sm btn-primary" data-apply-job="${esc(jp.id)}" type="button">काम स्वीकारा / अर्ज करा (${jp.applicants.length})</button>
-              <button class="btn btn-sm btn-outline" data-goto="agreements" type="button">करार तयार करा →</button>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn btn-sm btn-outline" data-view-id="${esc(w.id)}" type="button">🪪 ओळखपत्र पहा</button>
+              <button class="btn btn-sm btn-navy" data-edit-worker="${esc(w.id)}" type="button">✏️ प्रोफाइल दुरुस्त करा</button>
+              <button class="btn btn-sm btn-danger" data-del-worker="${esc(w.id)}" type="button">🗑️</button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>नोंदणीकृत मालक / कंत्राटदार (${employers.length})</span></div>
+        ${employers.length === 0 ? '<p style="color:var(--muted);">शोधाशी जुळणारे मालक आढळले नाहीत.</p>' : employers.map((e) => `
+          <div class="item-card">
+            <div class="item-head">
+              <div>
+                <strong>${esc(e.orgName)}</strong> <span style="font-size:0.78rem;color:var(--muted);">(${esc(e.id)})</span>
+                <div style="font-size:0.82rem;color:var(--navy);">${esc(e.sector)} • ${esc(e.regInfo || 'नोंदणीकृत')}</div>
+              </div>
+              ${tierBadge(e.tier)}
+            </div>
+            <div class="meta-row">
+              <span>📍 ${esc(e.area)}</span>
+              <span>👤 ${esc(e.ownerName)}</span>
+              <span>🚗 रात्री वाहतूक: ${e.nightTransport ? 'होय ✓' : 'नाही'}</span>
+              <span>⭐ ${esc(e.rating)}</span>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn btn-sm btn-navy" data-edit-emp="${esc(e.id)}" type="button">✏️ प्रोफाइल दुरुस्त करा</button>
+              <button class="btn btn-sm btn-danger" data-del-emp="${esc(e.id)}" type="button">🗑️</button>
             </div>
           </div>
         `).join('')}
@@ -1003,18 +1371,19 @@ function renderJobs() {
 }
 
 function renderRegister() {
+  const t = getText(ui.lang);
   return `
     <div class="subtabs">
-      <button class="subtab ${ui.regSubtab === 'worker' ? 'active' : ''}" data-regsub="worker" type="button">👷 कामगार नोंदणी (मोफत)</button>
-      <button class="subtab ${ui.regSubtab === 'employer' ? 'active' : ''}" data-regsub="employer" type="button">🏢 मालक / कंत्राटदार नोंदणी</button>
-      <button class="subtab ${ui.regSubtab === 'directory' ? 'active' : ''}" data-regsub="directory" type="button">📋 नोंदणीकृत सदस्य व ओळखपत्र (${state.workers.length + state.employers.length})</button>
+      <button class="subtab ${ui.regSubtab === 'worker' ? 'active' : ''}" data-regsub="worker" type="button">${esc(t.regWorkerSub)}</button>
+      <button class="subtab ${ui.regSubtab === 'employer' ? 'active' : ''}" data-regsub="employer" type="button">${esc(t.regEmployerSub)}</button>
+      <button class="subtab ${ui.regSubtab === 'directory' ? 'active' : ''}" data-regsub="directory" type="button">${esc(t.regDirSub)} (${state.workers.length + state.employers.length})</button>
     </div>
 
     ${ui.regSubtab === 'worker' ? `
       <div class="card">
         <div class="card-title">
-          <span>कामगार नोंदणी (कोणतेही अनिवार्य शुल्क नाही)</span>
-          <span class="badge badge-ok">मोफत व सुरक्षित</span>
+          <span>${esc(t.regWorkerTitle)}</span>
+          <span class="badge badge-ok">${esc(t.regFreeBadge)}</span>
         </div>
         <div class="notice-box">
           ही नोंदणी केवळ मंचावरील कामांसाठी आहे; बाहेरील रोजगार स्वीकारण्याच्या स्वातंत्र्यावर कोणतेही बंधन नाही. स्मार्टफोन नसलेल्या कामगारांसाठी सहाय्यक नोंदणी केंद्र उपलब्ध केले जाईल.
@@ -1047,14 +1416,15 @@ function renderRegister() {
           <div id="workerOtpBanner"></div>
 
           <div class="field">
-            <label>ओळखपत्रासाठी पासपोर्ट फोटो / सेल्फी (ऐच्छिक — Visiting Card ID वर दिसेल)</label>
+            <label>${esc(t.regPhotoLbl)}</label>
             <div class="photo-upload-wrap">
               ${ui.pendingWorkerPhoto
                 ? `<img src="${esc(ui.pendingWorkerPhoto)}" alt="फोटो प्रिव्ह्यू" class="photo-thumb-preview" id="wPhotoPreview" />`
                 : `<div class="photo-thumb-preview" id="wPhotoPreview" style="display:flex;align-items:center;justify-content:center;font-size:1.4rem;">📷</div>`}
               <div>
-                <input type="file" id="wPhotoInput" accept="image/*" style="max-width:240px;" />
-                <div style="font-size:0.76rem;color:var(--muted);margin-top:4px;">फोटो आपोआप कॉम्प्रेस होऊन तुमच्या डिजिटल ओळखपत्रावर बसेल.</div>
+                <label class="btn btn-sm btn-navy file-btn-label" for="wPhotoInput" id="wPhotoPickBtn">${esc(ui.pendingWorkerPhoto ? t.photoSelectedLabel : t.choosePhotoBtn)}</label>
+                <input type="file" id="wPhotoInput" accept="image/*" style="display:none;" />
+                <div style="font-size:0.76rem;color:var(--muted);margin-top:4px;">${esc(t.photoHint)}</div>
               </div>
             </div>
           </div>
@@ -1209,67 +1579,20 @@ function renderRegister() {
     ` : ''}
 
     ${ui.regSubtab === 'directory' ? `
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-title"><span>नोंदणीकृत कामगार (${state.workers.length})</span></div>
-          ${state.workers.map((w) => `
-            <div class="item-card">
-              <div class="item-head">
-                <div>
-                  <strong>${esc(w.name)}</strong> <span style="font-size:0.78rem;color:var(--muted);">(${esc(w.id)})</span>
-                  <div style="font-size:0.82rem;color:var(--navy);">${esc(w.sector)} — ${esc(w.skill)}</div>
-                </div>
-                ${tierBadge(w.tier)}
-              </div>
-              <div class="meta-row">
-                <span>📍 ${esc(w.area)}</span>
-                <span>📱 ${esc(w.mobile)}</span>
-                <span>💰 ₹${Number(w.expectedWage).toLocaleString('en-IN')}/${esc(w.wageUnit || 'दिवस')}</span>
-                <span>⭐ ${esc(w.rating)}</span>
-              </div>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                <button class="btn btn-sm btn-outline" data-view-id="${esc(w.id)}" type="button">🪪 ओळखपत्र पहा</button>
-                <button class="btn btn-sm btn-navy" data-edit-worker="${esc(w.id)}" type="button">✏️ प्रोफाइल दुरुस्त करा</button>
-                <button class="btn btn-sm btn-danger" data-del-worker="${esc(w.id)}" type="button">🗑️</button>
-              </div>
-            </div>
-          `).join('')}
-        </div>
-
-        <div class="card">
-          <div class="card-title"><span>नोंदणीकृत मालक / कंत्राटदार (${state.employers.length})</span></div>
-          ${state.employers.map((e) => `
-            <div class="item-card">
-              <div class="item-head">
-                <div>
-                  <strong>${esc(e.orgName)}</strong> <span style="font-size:0.78rem;color:var(--muted);">(${esc(e.id)})</span>
-                  <div style="font-size:0.82rem;color:var(--navy);">${esc(e.sector)} • ${esc(e.regInfo || 'नोंदणीकृत')}</div>
-                </div>
-                ${tierBadge(e.tier)}
-              </div>
-              <div class="meta-row">
-                <span>📍 ${esc(e.area)}</span>
-                <span>👤 ${esc(e.ownerName)}</span>
-                <span>🚗 रात्री वाहतूक: ${e.nightTransport ? 'होय ✓' : 'नाही'}</span>
-                <span>⭐ ${esc(e.rating)}</span>
-              </div>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                <button class="btn btn-sm btn-navy" data-edit-emp="${esc(e.id)}" type="button">✏️ प्रोफाइल दुरुस्त करा</button>
-                <button class="btn btn-sm btn-danger" data-del-emp="${esc(e.id)}" type="button">🗑️</button>
-              </div>
-            </div>
-          `).join('')}
-        </div>
+      <div class="card" style="padding:12px 14px;margin-bottom:12px;">
+        <input id="dirSearchInput" type="search" value="${esc(ui.dirSearch)}" placeholder="🔎 नाव, ID, कौशल्य किंवा परिसर शोधा..." style="width:100%;padding:9px 12px;border:1.5px solid #D1D5DB;border-radius:10px;font-size:0.9rem;font-family:inherit;" aria-label="सदस्य शोधा" />
       </div>
+      <div id="dirListWrap">${renderDirectoryLists()}</div>
     ` : ''}
   `;
 }
 
 function renderAgreements() {
+  const t = getText(ui.lang);
   return `
     <div class="card">
       <div class="card-title">
-        <span>नवीन १७-मुद्दे डिजिटल कामगार करार (SSS/JOB)</span>
+        <span>${esc(t.agrCreateHeading)}</span>
         <span class="badge badge-ok">प्रत्येक कामगाराला स्वतंत्र करार प्रत</span>
       </div>
       <form id="newAgreementForm" class="form-grid">
@@ -1349,9 +1672,9 @@ function renderAgreements() {
         <div class="field">
           <label>कामासाठी कामगार निवडा (प्रत्येकाची स्वतंत्र संमती नोंदवली जाईल) *</label>
           <div style="display:flex;flex-wrap:wrap;gap:8px;">
-            ${state.workers.map((w, idx) => `
+            ${state.workers.map((w) => `
               <label style="display:inline-flex;align-items:center;gap:6px;background:#F9FAFB;border:1px solid var(--border);padding:6px 10px;border-radius:8px;font-size:0.84rem;font-weight:600;">
-                <input type="checkbox" name="workerIds" value="${esc(w.id)}" ${idx === 0 ? 'checked' : ''} />
+                <input type="checkbox" name="workerIds" value="${esc(w.id)}" />
                 ${esc(w.name)} (${esc(w.area)})
               </label>
             `).join('')}
@@ -1359,11 +1682,11 @@ function renderAgreements() {
         </div>
 
         <label class="check-row">
-          <input type="checkbox" name="nightTransportRequired" checked />
-          <span>रात्रीच्या शिफ्टसाठी महिला कामगारांना सुरक्षित प्रवास, प्रकाश व सुरक्षा जबाबदारी लागू राहील.</span>
+          <input type="checkbox" name="nightTransportRequired" />
+          <span>${esc(t.agrNightConsent)}</span>
         </label>
 
-        <button type="submit" class="btn btn-primary">डिजिटल करार तयार करा</button>
+        <button type="submit" class="btn btn-primary">${esc(t.agrSubmitBtn)}</button>
       </form>
     </div>
 
@@ -1436,24 +1759,37 @@ function renderAgreements() {
 }
 
 function renderSafety() {
+  const t = getText(ui.lang);
   return `
     <div class="sos-banner">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
         <div>
-          <h2 style="margin:0 0 6px;font-size:1.25rem;">🛡️ महिला सुरक्षा आणि सन्मान संरक्षण विभाग</h2>
-          <p style="margin:0;font-size:0.9rem;color:#FEE2E2;">सतत GPS ट्रॅकिंग अनिवार्य न करता संमती-आधारित सुरक्षित प्रवास नोंद, चालक पडताळणी, विश्वासू व्यक्तीला माहिती शेअर व गोपनीय POSH तक्रार सुविधा.</p>
+          <h2 style="margin:0 0 6px;font-size:1.25rem;">${esc(t.safetyHeading)}</h2>
+          <p style="margin:0;font-size:0.9rem;color:#FEE2E2;">${esc(t.safetyDesc)}</p>
         </div>
-        <button class="btn" style="background:#fff;color:var(--red);font-weight:800;" id="safetySosBtn" type="button">🚨 24/7 SOS तात्काळ मदत</button>
+        <button class="btn" style="background:#fff;color:var(--red);font-weight:800;" id="safetySosBtn" type="button">${esc(t.safetySosBtn)}</button>
       </div>
     </div>
+
+    ${renderHelplineStrip(t)}
 
     <div class="notice-box">
       <strong>कायदेशीर व गोपनीयता तत्त्व:</strong> रात्रीच्या कामासाठी लागू कायद्यानुसार लेखी संमती व सुरक्षित वाहतूक आवश्यक आहे. तक्रारीची गोपनीयता राखली जाते व तक्रारदाराला प्रतिशोधापासून संरक्षण मिळते.
     </div>
 
+    <div class="card">
+      <div class="card-title">
+        <span>${esc(t.safetyLocTitle)}</span>
+        <span class="badge badge-ok">सतत ट्रॅकिंग नाही</span>
+      </div>
+      <p style="font-size:0.86rem;color:var(--muted);margin:0 0 10px;">गरज भासल्यास फक्त तुमच्या एका क्लिकवर सध्याची Google Maps लिंक तयार करून विश्वासू व्यक्तीला WhatsApp वर पाठवता येईल.</p>
+      <button class="btn btn-sm btn-whatsapp" id="safetyLocationBtn" type="button">${esc(t.safetyLocBtn)}</button>
+      <div id="safetyLocationBox"></div>
+    </div>
+
     <div class="grid-2">
       <div class="card">
-        <div class="card-title"><span>सुरक्षित पिकअप व ड्रॉप नोंद (संमती-आधारित)</span></div>
+        <div class="card-title"><span>${esc(t.safetyRideTitle)}</span></div>
         <form id="nightRideForm" class="form-grid">
           <div class="field">
             <label>महिला कामगाराचे नाव *</label>
@@ -1491,14 +1827,14 @@ function renderSafety() {
             <input type="checkbox" name="writtenConsent" required />
             <span>रात्रीच्या कामासाठी व प्रवास नोंदीसाठी महिला कामगाराची स्पष्ट संमती घेतली आहे.</span>
           </label>
-          <button type="submit" class="btn btn-navy">प्रवास सुरक्षा नोंदवा</button>
+          <button type="submit" class="btn btn-navy">${esc(t.safetyRideBtn)}</button>
         </form>
       </div>
 
       <div class="card">
         <div class="card-title">
           <span>नियोजित व सक्रिय प्रवास नोंदी (${state.nightRides.length})</span>
-          <button class="btn btn-sm btn-danger" id="poshReportBtn" type="button">गोपनीय छळ तक्रार (POSH)</button>
+          <button class="btn btn-sm btn-danger" id="poshReportBtn" type="button">${esc(t.safetyPoshBtn)}</button>
         </div>
         ${state.nightRides.map((r) => `
           <div class="item-card">
@@ -1525,6 +1861,7 @@ function renderSafety() {
 }
 
 function renderGrievance() {
+  const t = getText(ui.lang);
   const pre = ui.prefillComplaint || {};
   const side = pre.filedBy || ui.complaintSide;
   const cats = side === 'मालक' ? COMPLAINT_TYPES_EMPLOYER : COMPLAINT_TYPES_WORKER;
@@ -1533,7 +1870,7 @@ function renderGrievance() {
     <div class="grid-2">
       <div class="card">
         <div class="card-title">
-          <span>तक्रार निवारण प्रणाली (दोन्ही पक्षांना समान अधिकार)</span>
+          <span>${esc(t.grievanceFormTitle)}</span>
           <span class="badge tier-primary">पुरावा व उत्तराचा अधिकार</span>
         </div>
         <form id="complaintForm" class="form-grid">
@@ -1569,9 +1906,18 @@ function renderGrievance() {
             </select>
           </div>
 
-          <div class="field">
-            <label>थकबाकी / वादातील रक्कम (₹) (असल्यास)</label>
-            <input name="pendingAmount" type="number" min="0" value="${esc(pre.pendingAmount || 0)}" />
+          <div class="form-grid form-grid-2">
+            ${renderSelectWithCustom({
+              name: 'area',
+              label: t.grievanceAreaLbl,
+              options: PILOT_AREAS.map((a) => ({ value: a, label: a })),
+              selected: pre.area || '',
+              placeholder: 'जिल्हा / तालुका / परिसर लिहा (उदा. नाशिक, कोल्हापूर)',
+            })}
+            <div class="field">
+              <label>थकबाकी / वादातील रक्कम (₹) (असल्यास)</label>
+              <input name="pendingAmount" type="number" min="0" value="${esc(pre.pendingAmount || 0)}" />
+            </div>
           </div>
 
           <div class="field">
@@ -1579,35 +1925,49 @@ function renderGrievance() {
             <textarea name="description" rows="3" required placeholder="नेमके काय घडले, तारीख, वेळ व पुरावे लिहा...">${esc(pre.description || '')}</textarea>
           </div>
 
+          <div class="field">
+            <label>पुराव्याचा तपशील व फोटो (ऐच्छिक — पेमेंट स्लिप / हजेरी फोटो)</label>
+            <input name="evidenceNote" value="${esc(pre.evidenceNote || '')}" placeholder="उदा. UPI स्क्रीनशॉट क्रमांक, हजेरी फोटो, साक्षीदार नाव" />
+            <div class="photo-upload-wrap" style="margin-top:8px;">
+              ${ui.pendingComplaintPhoto
+                ? `<img src="${esc(ui.pendingComplaintPhoto)}" alt="पुरावा प्रिव्ह्यू" class="photo-thumb-preview" id="cmpEvidencePreview" />`
+                : ''}
+              <label class="btn btn-sm btn-outline file-btn-label" for="cmpEvidencePhotoInput" id="cmpEvidencePickBtn">${esc(ui.pendingComplaintPhoto ? t.photoSelectedLabel : t.grievanceEvidencePhotoBtn)}</label>
+              <input type="file" id="cmpEvidencePhotoInput" accept="image/*" style="display:none;" />
+            </div>
+          </div>
+
           <label class="check-row">
             <input type="checkbox" name="confidential" ${pre.confidential ? 'checked' : ''} />
             <span>तक्रारदाराची ओळख गोपनीय ठेवावी (महिला सुरक्षा / POSH / धमकी प्रकरणांसाठी).</span>
           </label>
 
-          <button type="submit" class="btn btn-danger">तक्रार नोंदवा</button>
+          <button type="submit" class="btn btn-danger">${esc(t.grievanceSubmitBtn)}</button>
         </form>
       </div>
 
       <div class="card">
-        <div class="card-title"><span>तक्रारी, दोन्ही बाजूंचे म्हणणे व कायदेशीर मसुदा (${state.complaints.length})</span></div>
+        <div class="card-title"><span>${esc(t.grievanceListTitle)} (${state.complaints.length})</span></div>
         ${state.complaints.map((c) => `
           <div class="item-card" style="background:#fff;">
             <div class="item-head">
               <div>
                 <strong>${esc(c.id)} — ${esc(c.category)}</strong>
                 <div style="font-size:0.8rem;color:var(--muted);">
-                  तक्रारदार (${esc(c.filedBy)}): ${c.confidential ? 'गोपनीय ठेवण्यात आले' : esc(c.complainantName)} → विरुद्ध: ${esc(c.againstName)}
+                  तक्रारदार (${esc(c.filedBy)}): ${c.confidential ? 'गोपनीय ठेवण्यात आले' : esc(c.complainantName)} → विरुद्ध: ${esc(c.againstName)}${c.area ? ` • 📍 ${esc(c.area)}` : ''}
                 </div>
               </div>
               <span class="badge ${c.status === 'निकाली / समेट' ? 'badge-ok' : 'badge-danger'}">${esc(c.status)}</span>
             </div>
             <p style="margin:6px 0;font-size:0.86rem;">${esc(c.description)}</p>
+            ${c.evidenceNote ? `<div style="font-size:0.8rem;color:var(--muted);margin-bottom:4px;"><strong>📎 पुरावा संदर्भ:</strong> ${esc(c.evidenceNote)}</div>` : ''}
+            ${c.evidencePhoto ? `<div style="margin:6px 0;"><img src="${esc(c.evidencePhoto)}" alt="पुरावा फोटो" style="max-width:120px;border-radius:8px;border:1px solid var(--border);" /></div>` : ''}
             ${c.pendingAmount > 0 ? `<div style="font-size:0.84rem;font-weight:700;color:var(--red);">थकबाकी दावा: ₹${Number(c.pendingAmount).toLocaleString('en-IN')}</div>` : ''}
             ${c.replyText ? `<div class="notice-box" style="margin-top:6px;"><strong>समोरच्या पक्षाचे उत्तर:</strong> ${esc(c.replyText)}</div>` : ''}
             ${c.adminNote ? `<div style="font-size:0.82rem;color:var(--navy);margin-top:4px;"><strong>प्रशासन नोंद:</strong> ${esc(c.adminNote)}</div>` : ''}
             <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
-              <button class="btn btn-sm btn-outline" data-reply-cmp="${esc(c.id)}" type="button">बाजू मांडा / उत्तर नोंदवा</button>
-              <button class="btn btn-sm btn-navy" data-draft-cmp="${esc(c.id)}" type="button">📜 कामगार विभाग तक्रार मसुदा</button>
+              <button class="btn btn-sm btn-outline" data-reply-cmp="${esc(c.id)}" type="button">${esc(t.grievanceReplyBtn)}</button>
+              <button class="btn btn-sm btn-navy" data-draft-cmp="${esc(c.id)}" type="button">${esc(t.grievanceDraftBtn)}</button>
             </div>
           </div>
         `).join('')}
@@ -1617,20 +1977,41 @@ function renderGrievance() {
 }
 
 function renderAdmin() {
+  const t = getText(ui.lang);
   const paidCount = state.agreements.filter((a) => a.paymentStatus.includes('पूर्ण')).length;
   const resolvedCount = state.complaints.filter((c) => c.status === 'निकाली / समेट').length;
 
   return `
     <div class="subtabs">
-      <button class="subtab ${ui.adminSubtab === 'control' ? 'active' : ''}" data-admsub="control" type="button">🏛️ प्रशासन व यश मोजमाप</button>
-      <button class="subtab ${ui.adminSubtab === 'legal' ? 'active' : ''}" data-admsub="legal" type="button">⚖️ दोन घटक, ट्रेडमार्क व DPDP</button>
-      <button class="subtab ${ui.adminSubtab === 'rules' ? 'active' : ''}" data-admsub="rules" type="button">📜 नियमावली व कायदे</button>
-      <button class="subtab ${ui.adminSubtab === 'govt' ? 'active' : ''}" data-admsub="govt" type="button">🇮🇳 शासन प्रस्ताव व संस्था</button>
+      <button class="subtab ${ui.adminSubtab === 'control' ? 'active' : ''}" data-admsub="control" type="button">${esc(t.adminControlSub)}</button>
+      <button class="subtab ${ui.adminSubtab === 'legal' ? 'active' : ''}" data-admsub="legal" type="button">${esc(t.adminLegalSub)}</button>
+      <button class="subtab ${ui.adminSubtab === 'rules' ? 'active' : ''}" data-admsub="rules" type="button">${esc(t.adminRulesSub)}</button>
+      <button class="subtab ${ui.adminSubtab === 'govt' ? 'active' : ''}" data-admsub="govt" type="button">${esc(t.adminGovtSub)}</button>
     </div>
 
-    ${ui.adminSubtab === 'control' ? `
+    ${ui.adminSubtab === 'control' && !ui.adminUnlocked ? `
+      <div class="card admin-lock-box">
+        <div class="card-title">
+          <span>${esc(t.adminLockTitle)}</span>
+          <span class="badge badge-warn">PIN</span>
+        </div>
+        <p style="font-size:0.86rem;color:var(--muted);margin:0 0 12px;">${esc(t.adminLockDesc)}</p>
+        <form id="adminUnlockForm" class="form-grid">
+          <div class="field">
+            <label>Admin PIN</label>
+            <input name="pin" id="adminPinInput" type="password" inputmode="numeric" maxlength="8" required placeholder="${esc(t.adminPinPlaceholder)}" autocomplete="off" />
+          </div>
+          <button class="btn btn-navy" type="submit">${esc(t.adminUnlockBtn)}</button>
+        </form>
+      </div>
+    ` : ''}
+
+    ${ui.adminSubtab === 'control' && ui.adminUnlocked ? `
       <div class="card">
-        <div class="card-title"><span>प्रकल्पाच्या यशाचे मोजमाप (भाग २१ सामाजिक परिणाम निर्देशांक)</span></div>
+        <div class="card-title">
+          <span>प्रकल्पाच्या यशाचे मोजमाप (भाग २१ सामाजिक परिणाम निर्देशांक)</span>
+          <button class="btn btn-sm btn-outline" id="adminLockBtn" type="button">${esc(t.adminLockBtn)}</button>
+        </div>
         <div class="kpi-grid" style="margin-bottom:0;">
           <div class="kpi-card"><div class="kpi-num">${state.workers.length}</div><div class="kpi-label">नोंदणीकृत कामगार</div></div>
           <div class="kpi-card"><div class="kpi-num">${state.employers.filter((e) => e.tier !== 'primary').length}/${state.employers.length}</div><div class="kpi-label">पडताळलेले मालक</div></div>
@@ -1638,6 +2019,63 @@ function renderAdmin() {
           <div class="kpi-card"><div class="kpi-num">${resolvedCount}/${state.complaints.length}</div><div class="kpi-label">तक्रार निवारण</div></div>
         </div>
       </div>
+
+      ${(() => {
+        const st = getSiteIntegrationStatus();
+        return `
+          <div class="card">
+            <div class="card-title">
+              <span>डेटा बॅकअप, CSV एक्सपोर्ट व WhatsApp सेटिंग्ज</span>
+              <span class="badge tier-primary">v${esc(st.version)}</span>
+            </div>
+            <div class="status-grid">
+              <div class="status-pill-card">
+                <strong>WhatsApp बिझनेस लिंक</strong>
+                ${st.whatsappConfigured
+                  ? `<span style="color:var(--green);font-weight:700;">सक्रिय (${esc(st.whatsappDigits)})</span>`
+                  : `<span style="color:var(--amber);font-weight:700;">सेट केलेले नाही (share mode)</span>`}
+              </div>
+              <div class="status-pill-card">
+                <strong>SMS OTP सेवा (Supabase)</strong>
+                ${st.supabaseConfigured
+                  ? '<span style="color:var(--green);font-weight:700;">जोडलेली</span>'
+                  : '<span style="color:var(--amber);font-weight:700;">डेमो वेब OTP सुरू</span>'}
+              </div>
+              <div class="status-pill-card">
+                <strong>डेटा साठवण</strong>
+                <span style="color:var(--navy);font-weight:700;">स्थानिक डिव्हाइस (localStorage)</span>
+              </div>
+            </div>
+
+            <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+              <button class="btn btn-sm btn-outline" type="button" data-export-csv="workers">⬇️ कामगार CSV</button>
+              <button class="btn btn-sm btn-outline" type="button" data-export-csv="employers">⬇️ मालक CSV</button>
+              <button class="btn btn-sm btn-outline" type="button" data-export-csv="agreements">⬇️ करार CSV</button>
+              <button class="btn btn-sm btn-outline" type="button" data-export-csv="complaints">⬇️ तक्रारी CSV</button>
+              <button class="btn btn-sm btn-outline" type="button" data-export-csv="nightRides">⬇️ प्रवास CSV</button>
+              <button class="btn btn-sm btn-navy" type="button" id="exportBackupJsonBtn">💾 पूर्ण बॅकअप (JSON)</button>
+              <label class="btn btn-sm btn-primary" style="cursor:pointer;">
+                📂 बॅकअप रिस्टोअर (JSON)
+                <input type="file" id="importBackupJsonInput" accept="application/json,.json" style="display:none;" />
+              </label>
+            </div>
+
+            <form id="waSettingsForm" class="form-grid" style="border-top:1px solid var(--border);padding-top:12px;">
+              <div class="form-grid form-grid-2">
+                <div class="field">
+                  <label>अधिकृत WhatsApp बिझनेस नंबर (चाचणीसाठी या डिव्हाइसवर सेव्ह करा)</label>
+                  <input name="whatsappNumber" value="${esc(st.whatsappDigits)}" placeholder="उदा. 9198XXXXXXXX (रिकामा ठेवल्यास share mode)" />
+                </div>
+                <div style="display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap;">
+                  <button class="btn btn-sm btn-whatsapp" type="submit">WhatsApp नंबर सेव्ह करा</button>
+                  <button class="btn btn-sm btn-outline" type="button" id="testWaLinkBtn">लिंक तपासा ↗</button>
+                </div>
+              </div>
+              <div style="font-size:0.76rem;color:var(--muted);">कायमस्वरूपी सर्व वापरकर्त्यांसाठी नंबर लावायला <code>js/config.js</code> मधील <code>whatsappNumber</code> अपडेट करून GitHub वर push करा.</div>
+            </form>
+          </div>
+        `;
+      })()}
 
       <div class="grid-2">
         <div class="card">
@@ -1684,6 +2122,17 @@ function renderAdmin() {
           <div style="max-height:220px;overflow-y:auto;font-size:0.8rem;border:1px solid var(--border);border-radius:8px;padding:8px;background:#F8FAFC;">
             ${state.auditLog.map((l) => `<div style="margin-bottom:6px;border-bottom:1px dashed #E2E8F0;padding-bottom:4px;"><strong>${esc(l.time)}</strong> [${esc(l.actor)}]: ${esc(l.action)}</div>`).join('')}
           </div>
+          <form id="adminChangePinForm" class="form-grid" style="border-top:1px solid var(--border);margin-top:12px;padding-top:10px;">
+            <div class="form-grid form-grid-2">
+              <div class="field">
+                <label>${esc(t.adminChangePinTitle)} (४ ते ८ अंक)</label>
+                <input name="newPin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" required placeholder="उदा. 4829" />
+              </div>
+              <div style="display:flex;align-items:flex-end;">
+                <button class="btn btn-sm btn-navy" type="submit">${esc(t.adminChangePinBtn)}</button>
+              </div>
+            </div>
+          </form>
         </div>
       </div>
     ` : ''}
@@ -1794,6 +2243,7 @@ function bindDynamicEvents() {
   });
 
   document.getElementById('openPosterBtn')?.addEventListener('click', showPosterModal);
+  document.getElementById('homeWaBtn')?.addEventListener('click', () => openWhatsAppOfficialOrInfo());
   document.getElementById('homeAreaFilter')?.addEventListener('change', (e) => {
     ui.areaFilter = e.target.value;
     render();
@@ -1803,16 +2253,137 @@ function bindDynamicEvents() {
     render();
   });
 
+  // Jobs marketplace filters (update list only so typing never loses focus)
+  const bindJobListActions = () => {
+    const listWrap = document.getElementById('jobsListWrap');
+    const scope = listWrap || rootEl;
+    scope.querySelectorAll('[data-goto]').forEach((el) => {
+      if (listWrap) {
+        el.addEventListener('click', () => {
+          if (el.dataset.sub) ui.regSubtab = el.dataset.sub;
+          if (el.dataset.admsub) ui.adminSubtab = el.dataset.admsub;
+          switchTab(el.dataset.goto);
+        });
+      }
+    });
+    scope.querySelectorAll('[data-apply-job]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const jp = state.jobPosts.find((x) => x.id === btn.dataset.applyJob);
+        if (!jp) return;
+        if (state.workers.length === 0) {
+          showToast('अर्ज करण्यासाठी आधी कामगार नोंदणी करा.', 'info');
+          ui.regSubtab = 'worker';
+          switchTab('register');
+          return;
+        }
+        openModal(
+          `रोजगार अर्ज — ${jp.id}`,
+          `
+            <p style="font-size:0.88rem;margin-top:0;"><strong>${esc(jp.title)}</strong> (${esc(jp.area)} • ${esc(jp.wage)})</p>
+            <form id="applyJobPickerForm" class="form-grid">
+              <div class="field">
+                <label>कोणता नोंदणीकृत कामगार अर्ज करत आहे? *</label>
+                <select name="workerId" required>
+                  ${state.workers.map((w) => `<option value="${esc(w.id)}">${esc(w.name)} (${esc(w.id)} — ${esc(w.area)})</option>`).join('')}
+                </select>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="submit" class="btn btn-primary btn-sm">अर्ज नोंदवा ✓</button>
+                <button type="button" class="btn btn-outline btn-sm" id="gotoRegFromApply">नवीन कामगार नोंदणी करा</button>
+              </div>
+            </form>
+          `
+        );
+        document.getElementById('gotoRegFromApply')?.addEventListener('click', () => {
+          closeModal();
+          ui.regSubtab = 'worker';
+          switchTab('register');
+        });
+        document.getElementById('applyJobPickerForm')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const wid = String(new FormData(e.target).get('workerId') || '');
+          const w = state.workers.find((x) => x.id === wid);
+          if (!jp.applicants.includes(wid)) {
+            jp.applicants.push(wid);
+            appendAudit(state, 'रोजगार अर्ज', `${w ? w.name : wid} यांनी ${jp.id} साठी अर्ज केला.`);
+            saveState(state);
+            showToast(`${jp.title} साठी ${w ? w.name : wid} यांचा अर्ज नोंदवला गेला!`, 'ok');
+          } else {
+            showToast(`${w ? w.name : wid} यांनी आधीच या कामासाठी अर्ज केला आहे.`, 'info');
+          }
+          closeModal();
+          render();
+        });
+      });
+    });
+    scope.querySelectorAll('[data-share-job]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const jp = state.jobPosts.find((x) => x.id === btn.dataset.shareJob);
+        if (!jp) return;
+        const msg = `💼 रोजगार संधी (श्रमसाथी सुरक्षा S.S.S.)\n${jp.title}\nमालक: ${jp.employerName}\nपरिसर: ${jp.area}\nक्षेत्र: ${jp.sector}\nवेळ: ${jp.workDate} (${jp.shiftTime})\nवेतन: ${jp.wage}\nअधिक माहिती: ${SITE_CONFIG.siteUrl}`;
+        shareOnWhatsApp(msg);
+      });
+    });
+    scope.querySelectorAll('[data-del-job]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const jp = state.jobPosts.find((x) => x.id === btn.dataset.delJob);
+        if (!jp) return;
+        openModal(
+          `जाहिरात काढायची का? — ${jp.id}`,
+          `
+            <p><strong>${esc(jp.title)}</strong> (${esc(jp.id)}) ही रोजगार जाहिरात काढून टाकायची का?</p>
+            <div style="display:flex;gap:8px;margin-top:12px;">
+              <button type="button" class="btn btn-danger btn-sm" id="confirmDelJobBtn">होय, काढा</button>
+              <button type="button" class="btn btn-outline btn-sm" id="cancelDelJobBtn">रद्द करा</button>
+            </div>
+          `
+        );
+        document.getElementById('cancelDelJobBtn')?.addEventListener('click', closeModal);
+        document.getElementById('confirmDelJobBtn')?.addEventListener('click', () => {
+          state.jobPosts = state.jobPosts.filter((x) => x.id !== jp.id);
+          appendAudit(state, 'रोजगार जाहिरात हटवली', `${jp.id} (${jp.title}) काढली.`);
+          saveState(state);
+          closeModal();
+          showToast('जाहिरात काढून टाकली.', 'ok');
+          render();
+        });
+      });
+    });
+  };
+
+  const refreshJobListOnly = () => {
+    const wrap = document.getElementById('jobsListWrap');
+    const heading = document.getElementById('jobsCountHeading');
+    if (wrap) wrap.innerHTML = renderJobListItems();
+    if (heading) heading.textContent = `उपलब्ध रोजगार संधी (${getFilteredJobs().length})`;
+    bindJobListActions();
+  };
+
+  document.getElementById('jobSearchInput')?.addEventListener('input', (e) => {
+    ui.jobSearch = e.target.value;
+    refreshJobListOnly();
+  });
+  document.getElementById('jobAreaFilter')?.addEventListener('change', (e) => {
+    ui.jobAreaFilter = e.target.value;
+    refreshJobListOnly();
+  });
+  document.getElementById('jobSectorFilter')?.addEventListener('change', (e) => {
+    ui.jobSectorFilter = e.target.value;
+    refreshJobListOnly();
+  });
+
   // Jobs marketplace
   document.getElementById('newJobPostForm')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
+    const title = String(fd.get('title')).trim();
+    if (title.length < 2) return showToast('कृपया कामाचे योग्य शीर्षक लिहा.', 'err');
     const { employerId, employerName } = resolveEmployerSelection(fd);
     const areaVal = readCustomSelectValue(fd, 'area');
     const sectorVal = readCustomSelectValue(fd, 'sector');
     const jp = {
-      id: `SSS-VAC-0${state.jobPosts.length + 1}`,
-      title: String(fd.get('title')).trim(),
+      id: nextId('SSS-VAC', state.jobPosts, { sep: '-', start: 0, pad: 2 }),
+      title,
       employerId,
       employerName,
       area: areaVal,
@@ -1830,19 +2401,7 @@ function bindDynamicEvents() {
     render();
   });
 
-  rootEl.querySelectorAll('[data-apply-job]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const jp = state.jobPosts.find((x) => x.id === btn.dataset.applyJob);
-      if (!jp) return;
-      const latestWorker = state.workers[0];
-      const wid = latestWorker ? latestWorker.id : 'SSS-W-NEW';
-      if (!jp.applicants.includes(wid)) jp.applicants.push(wid);
-      appendAudit(state, 'रोजगार अर्ज', `${latestWorker ? latestWorker.name : wid} यांनी ${jp.id} साठी अर्ज केला.`);
-      saveState(state);
-      showToast(`${jp.title} साठी अर्ज नोंदवला गेला! मालक डिजिटल करार तयार करतील.`, 'ok');
-      render();
-    });
-  });
+  if (document.getElementById('jobsListWrap')) bindJobListActions();
 
   // Subtabs
   rootEl.querySelectorAll('[data-regsub]').forEach((el) => {
@@ -1865,21 +2424,34 @@ function bindDynamicEvents() {
   });
 
   // Digital ID Card, Profile Edit/Delete & Contract Print
-  rootEl.querySelectorAll('[data-view-id]').forEach((btn) => {
-    btn.addEventListener('click', () => showWorkerIdCardModal(btn.dataset.viewId));
+  const bindDirectoryActions = (scope = rootEl) => {
+    scope.querySelectorAll('[data-view-id]').forEach((btn) => {
+      btn.addEventListener('click', () => showWorkerIdCardModal(btn.dataset.viewId));
+    });
+    scope.querySelectorAll('[data-edit-worker]').forEach((btn) => {
+      btn.addEventListener('click', () => showEditWorkerModal(btn.dataset.editWorker, false));
+    });
+    scope.querySelectorAll('[data-del-worker]').forEach((btn) => {
+      btn.addEventListener('click', () => showDeleteMemberModal('worker', btn.dataset.delWorker));
+    });
+    scope.querySelectorAll('[data-edit-emp]').forEach((btn) => {
+      btn.addEventListener('click', () => showEditEmployerModal(btn.dataset.editEmp));
+    });
+    scope.querySelectorAll('[data-del-emp]').forEach((btn) => {
+      btn.addEventListener('click', () => showDeleteMemberModal('employer', btn.dataset.delEmp));
+    });
+  };
+  bindDirectoryActions(rootEl);
+
+  document.getElementById('dirSearchInput')?.addEventListener('input', (e) => {
+    ui.dirSearch = e.target.value;
+    const wrap = document.getElementById('dirListWrap');
+    if (wrap) {
+      wrap.innerHTML = renderDirectoryLists();
+      bindDirectoryActions(wrap);
+    }
   });
-  rootEl.querySelectorAll('[data-edit-worker]').forEach((btn) => {
-    btn.addEventListener('click', () => showEditWorkerModal(btn.dataset.editWorker, false));
-  });
-  rootEl.querySelectorAll('[data-del-worker]').forEach((btn) => {
-    btn.addEventListener('click', () => showDeleteMemberModal('worker', btn.dataset.delWorker));
-  });
-  rootEl.querySelectorAll('[data-edit-emp]').forEach((btn) => {
-    btn.addEventListener('click', () => showEditEmployerModal(btn.dataset.editEmp));
-  });
-  rootEl.querySelectorAll('[data-del-emp]').forEach((btn) => {
-    btn.addEventListener('click', () => showDeleteMemberModal('employer', btn.dataset.delEmp));
-  });
+
   rootEl.querySelectorAll('[data-view-contract]').forEach((btn) => {
     btn.addEventListener('click', () => showFullContractModal(btn.dataset.viewContract));
   });
@@ -1902,6 +2474,8 @@ function bindDynamicEvents() {
           prev.replaceWith(img);
         }
       }
+      const btn = document.getElementById('wPhotoPickBtn');
+      if (btn) btn.textContent = getText(ui.lang).photoSelectedLabel;
       showToast('पासपोर्ट फोटो निवडला गेला!', 'ok');
     } catch {
       showToast('फोटो वाचता आला नाही. दुसरी इमेज निवडा.', 'err');
@@ -1960,8 +2534,12 @@ function bindDynamicEvents() {
   document.getElementById('workerRegForm')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
+    const name = String(fd.get('name')).trim();
+    const mob = String(fd.get('mobile') || '').trim();
+    if (name.length < 2) return showToast('कृपया पूर्ण नाव लिहा (किमान २ अक्षरे).', 'err');
+    if (!/^\d{10}$/.test(mob)) return showToast('कृपया १० अंकी वैध मोबाईल नंबर टाका.', 'err');
     const enteredOtp = String(fd.get('otp')).trim();
-    if (enteredOtp !== ui.generatedWorkerOtp && enteredOtp !== '1234') {
+    if (enteredOtp !== ui.generatedWorkerOtp && !(SITE_CONFIG.enableDemoOtp && enteredOtp === '1234')) {
       return showToast('कृपया "OTP पाठवा" दाबून मिळालेला ४ अंकी कोड टाका.', 'err');
     }
     const age = Number(fd.get('age'));
@@ -1969,8 +2547,8 @@ function bindDynamicEvents() {
 
     const worker = {
       id: nextId('SSS-W', state.workers),
-      name: String(fd.get('name')).trim(),
-      mobile: maskMobile(fd.get('mobile')),
+      name,
+      mobile: maskMobile(mob),
       age,
       gender: String(fd.get('gender')),
       area: readCustomSelectValue(fd, 'area'),
@@ -2000,15 +2578,19 @@ function bindDynamicEvents() {
   document.getElementById('employerRegForm')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
+    const orgName = String(fd.get('orgName')).trim();
+    const mob = String(fd.get('mobile') || '').trim();
+    if (orgName.length < 2) return showToast('कृपया संस्थेचे / मालकाचे पूर्ण नाव लिहा.', 'err');
+    if (!/^\d{10}$/.test(mob)) return showToast('कृपया १० अंकी वैध मोबाईल नंबर टाका.', 'err');
     const enteredOtp = String(fd.get('otp')).trim();
-    if (enteredOtp !== ui.generatedEmployerOtp && enteredOtp !== '1234') {
+    if (enteredOtp !== ui.generatedEmployerOtp && !(SITE_CONFIG.enableDemoOtp && enteredOtp === '1234')) {
       return showToast('कृपया "OTP पाठवा" दाबून मिळालेला ४ अंकी कोड टाका.', 'err');
     }
     const emp = {
-      id: nextId('SSS-E', state.employers),
-      orgName: String(fd.get('orgName')).trim(),
+      id: nextId('SSS-E', state.employers, { sep: '-', start: 200 }),
+      orgName,
       ownerName: String(fd.get('ownerName')).trim(),
-      mobile: maskMobile(fd.get('mobile')),
+      mobile: maskMobile(mob),
       area: readCustomSelectValue(fd, 'area'),
       sector: readCustomSelectValue(fd, 'sector'),
       regInfo: String(fd.get('regInfo') || 'वैयक्तिक व्यवसाय').trim(),
@@ -2049,9 +2631,9 @@ function bindDynamicEvents() {
       };
     });
 
-    const numStr = String(state.agreements.length + 1).padStart(4, '0');
+    const agrId = nextId('SSS/JOB', state.agreements, { sep: '/', start: 0, pad: 4 });
     const agr = {
-      id: `SSS/JOB/${numStr}`,
+      id: agrId,
       title: String(fd.get('title')).trim(),
       area: readCustomSelectValue(fd, 'area'),
       sector: readCustomSelectValue(fd, 'sector'),
@@ -2205,6 +2787,9 @@ function bindDynamicEvents() {
   });
 
   document.getElementById('safetySosBtn')?.addEventListener('click', triggerSosModal);
+  document.getElementById('safetyLocationBtn')?.addEventListener('click', () => {
+    requestOneTapSosLocation(document.getElementById('safetyLocationBox'));
+  });
   document.getElementById('poshReportBtn')?.addEventListener('click', () => {
     ui.complaintSide = 'कामगार';
     ui.prefillComplaint = {
@@ -2220,14 +2805,14 @@ function bindDynamicEvents() {
     e.preventDefault();
     const fd = new FormData(e.target);
     const ride = {
-      id: nextId('SSS-RIDE', state.nightRides),
+      id: nextId('SSS-RIDE', state.nightRides, { sep: '-', start: 0, pad: 2 }),
       workerName: String(fd.get('workerName')).trim(),
       agreementId: String(fd.get('agreementId') || '-').trim(),
       pickupArea: String(fd.get('pickupArea')).trim(),
       dropArea: String(fd.get('dropArea')).trim(),
       vehicleNo: String(fd.get('vehicleNo')).trim(),
       driverName: String(fd.get('driverName')).trim(),
-      trustedContact: String(fd.get('trustedContact')).trim(),
+      trustedContact: maskMobileInText(fd.get('trustedContact')),
       writtenConsent: Boolean(fd.get('writtenConsent')),
       status: 'नियोजित (चालक पडताळलेला)',
       updatedAt: nowTimestamp(),
@@ -2257,18 +2842,45 @@ function bindDynamicEvents() {
     render();
   });
 
+  document.getElementById('cmpEvidencePhotoInput')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      ui.pendingComplaintPhoto = await resizeImageToDataUrl(file, 420, 420);
+      const btn = document.getElementById('cmpEvidencePickBtn');
+      if (btn) btn.textContent = getText(ui.lang).photoSelectedLabel;
+      let prev = document.getElementById('cmpEvidencePreview');
+      if (prev) {
+        prev.src = ui.pendingComplaintPhoto;
+      } else if (btn?.parentElement) {
+        prev = document.createElement('img');
+        prev.src = ui.pendingComplaintPhoto;
+        prev.alt = 'पुरावा प्रिव्ह्यू';
+        prev.className = 'photo-thumb-preview';
+        prev.id = 'cmpEvidencePreview';
+        btn.parentElement.prepend(prev);
+      }
+      showToast('पुराव्याचा फोटो जोडला गेला!', 'ok');
+    } catch {
+      showToast('फोटो वाचता आला नाही. दुसरी इमेज निवडा.', 'err');
+    }
+  });
+
   document.getElementById('complaintForm')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
     const cmp = {
-      id: `SSS-CMP-00${state.complaints.length + 1}`,
+      id: nextId('SSS-CMP', state.complaints, { sep: '-', start: 0, pad: 3 }),
       filedBy: String(fd.get('filedBy')),
-      agreementId: String(fd.get('agreementId') || '-').trim(),
+      agreementId: String(fd.get('agreementId') || '').trim(),
+      area: readCustomSelectValue(fd, 'area'),
       complainantName: String(fd.get('complainantName')).trim(),
       againstName: String(fd.get('againstName')).trim(),
       category: String(fd.get('category')),
       pendingAmount: Number(fd.get('pendingAmount') || 0),
       description: String(fd.get('description')).trim(),
+      evidenceNote: String(fd.get('evidenceNote') || '').trim(),
+      evidencePhoto: ui.pendingComplaintPhoto || '',
       confidential: Boolean(fd.get('confidential')),
       status: 'बाजू मांडण्याची प्रतीक्षा',
       replyText: '',
@@ -2277,6 +2889,7 @@ function bindDynamicEvents() {
     };
     state.complaints.unshift(cmp);
     ui.prefillComplaint = null;
+    ui.pendingComplaintPhoto = '';
     appendAudit(state, 'तक्रार निवारण', `${cmp.id} (${cmp.filedBy}) तक्रार नोंदवली.`);
     saveState(state);
     showToast(`तक्रार ${cmp.id} नोंदवली गेली. दोन्ही पक्षांना उत्तर देण्याची संधी मिळेल.`, 'ok');
@@ -2316,6 +2929,10 @@ function bindDynamicEvents() {
     btn.addEventListener('click', () => {
       const c = state.complaints.find((x) => x.id === btn.dataset.draftCmp);
       if (!c) return;
+      const linkedAgr = state.agreements.find((a) => a.id === c.agreementId);
+      const stObj = STATES.find((s) => s.id === ui.selectedState) || STATES[0];
+      const placeArea = c.area || linkedAgr?.area || '';
+      const placeLine = placeArea ? `${placeArea} (${stObj.nameMr})` : stObj.nameMr;
       const draft = `प्रति,
 मा. सहाय्यक कामगार आयुक्त / महाराष्ट्र कामगार विभाग
 (तसेच संदर्भ: जिल्हा विधी सेवा प्राधिकरण, हेल्पलाइन १५१००)
@@ -2329,24 +2946,33 @@ function bindDynamicEvents() {
 २. डिजिटल करार नोंदणी क्रमांक: ${c.agreementId || 'लागू नाही'}
 ३. तक्रारीचा प्रकार: ${c.category}
 ४. थकीत / वादातील रक्कम: ₹${Number(c.pendingAmount || 0).toLocaleString('en-IN')}
-५. घटनेचा तपशील: ${c.description}
+५. घटनेचा तपशील: ${c.description}${c.evidenceNote ? `\n६. पुरावा संदर्भ: ${c.evidenceNote}` : ''}
 
 Code on Wages, 2019 व लागू कामगार कायद्यानुसार प्रत्यक्ष केलेल्या कामाचे वेतन वेळेवर मिळणे हा कामगाराचा कायदेशीर हक्क आहे. तरी कृपया या अर्जाची दखल घेऊन योग्य ती समेट व कायदेशीर कारवाई करावी, ही विनंती.
 
 दिनांक: ${todayDate()}
-ठिकाण: पुणे जिल्हा (${BRAND.mrTitle} - ${BRAND.enTitle} डिजिटल तक्रार मसुदा)`;
+ठिकाण: ${placeLine} (${BRAND.mrTitle} - ${BRAND.enTitle} डिजिटल तक्रार मसुदा)`;
 
       openModal(
         `कायदेशीर तक्रार मसुदा — ${c.id}`,
         `
           <pre class="draft-pre">${esc(draft)}</pre>
           <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
-            <button class="btn btn-primary" id="copyLegalDraftBtn" type="button">मसुदा कॉपी करा</button>
-            <a class="btn btn-outline" href="https://labour.maharashtra.gov.in/" target="_blank" rel="noopener noreferrer">कामगार विभाग पोर्टल ↗</a>
+            <button class="btn btn-primary btn-sm" id="copyLegalDraftBtn" type="button">📋 मसुदा कॉपी करा</button>
+            <button class="btn btn-whatsapp btn-sm" id="shareLegalDraftWaBtn" type="button">📲 WhatsApp वर शेअर</button>
+            <button class="btn btn-navy btn-sm" id="downloadLegalDraftBtn" type="button">⬇️ डाउनलोड (.txt)</button>
+            <button class="btn btn-outline btn-sm" id="printLegalDraftBtn" type="button">🖨️ प्रिंट</button>
+            <a class="btn btn-outline btn-sm" href="https://labour.maharashtra.gov.in/" target="_blank" rel="noopener noreferrer">कामगार विभाग पोर्टल ↗</a>
           </div>
         `
       );
       document.getElementById('copyLegalDraftBtn')?.addEventListener('click', () => copyText(draft));
+      document.getElementById('shareLegalDraftWaBtn')?.addEventListener('click', () => shareOnWhatsApp(draft));
+      document.getElementById('downloadLegalDraftBtn')?.addEventListener('click', () => {
+        downloadTextFile(`${c.id}-Legal-Draft.txt`, draft);
+        showToast('तक्रार मसुदा डाउनलोड झाला!', 'ok');
+      });
+      document.getElementById('printLegalDraftBtn')?.addEventListener('click', () => window.print());
     });
   });
 
@@ -2403,10 +3029,153 @@ Code on Wages, 2019 व लागू कामगार कायद्यान
     });
   });
 
-  document.getElementById('resetDemoBtn')?.addEventListener('click', () => {
-    state = resetState();
-    showToast('पायलट डेमो डेटा मूळ स्थितीत रीसेट केला.', 'ok');
+  rootEl.querySelectorAll('[data-export-csv]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const kind = btn.dataset.exportCsv;
+      let csv = '';
+      if (kind === 'workers') {
+        csv = toCsv(
+          ['ID', 'Name', 'Mobile', 'Age', 'Gender', 'Area', 'Sector', 'Skill', 'ExpectedWage', 'WageUnit', 'Tier', 'Rating', 'EmergencyContact', 'CreatedAt'],
+          state.workers.map((w) => [w.id, w.name, w.mobile, w.age, w.gender, w.area, w.sector, w.skill, w.expectedWage, w.wageUnit || 'दिवस', w.tier, w.rating, w.emergencyContact, w.createdAt || ''])
+        );
+      } else if (kind === 'employers') {
+        csv = toCsv(
+          ['ID', 'OrgName', 'OwnerName', 'Mobile', 'Area', 'Sector', 'RegInfo', 'PaymentOfficer', 'GrievanceOfficer', 'NightTransport', 'Tier', 'Rating', 'CreatedAt'],
+          state.employers.map((e) => [e.id, e.orgName, e.ownerName, e.mobile, e.area, e.sector, e.regInfo || '', e.paymentOfficer || '', e.grievanceOfficer || '', e.nightTransport ? 'होय' : 'नाही', e.tier, e.rating, e.createdAt || ''])
+        );
+      } else if (kind === 'agreements') {
+        csv = toCsv(
+          ['ID', 'Title', 'Employer', 'Area', 'Sector', 'WorkDate', 'StartTime', 'EndTime', 'Workers', 'WagePerWorker', 'OvertimeHrs', 'OvertimeRate', 'TotalPay', 'PaymentStatus', 'PaymentProof', 'Status'],
+          state.agreements.map((a) => [a.id, a.title, a.employerName, a.area, a.sector, a.workDate, a.startTime, a.endTime, a.workerCount, a.wagePerWorker, a.overtimeHours, a.overtimeRatePerHour, calcTotalAgreementPay(a).total, a.paymentStatus, a.paymentProof || '', a.status])
+        );
+      } else if (kind === 'complaints') {
+        csv = toCsv(
+          ['ID', 'FiledBy', 'Complainant', 'Against', 'AgreementID', 'Category', 'PendingAmount', 'Confidential', 'Status', 'EvidenceNote', 'Description', 'Reply', 'AdminNote', 'CreatedAt'],
+          state.complaints.map((c) => [c.id, c.filedBy, c.confidential ? '[Confidential]' : c.complainantName, c.againstName, c.agreementId || '', c.category, c.pendingAmount || 0, c.confidential ? 'होय' : 'नाही', c.status, c.evidenceNote || '', c.description, c.replyText || '', c.adminNote || '', c.createdAt || ''])
+        );
+      } else if (kind === 'nightRides') {
+        csv = toCsv(
+          ['ID', 'WorkerName', 'AgreementID', 'Pickup', 'Drop', 'VehicleNo', 'DriverName', 'TrustedContact', 'WrittenConsent', 'Status', 'UpdatedAt'],
+          state.nightRides.map((r) => [r.id, r.workerName, r.agreementId || '', r.pickupArea, r.dropArea, r.vehicleNo, r.driverName, r.trustedContact, r.writtenConsent ? 'होय' : 'नाही', r.status, r.updatedAt || ''])
+        );
+      }
+      if (!csv) return;
+      downloadTextFile(`sss-${kind}-${todayDate()}.csv`, csv, 'text/csv;charset=utf-8');
+      showToast(`sss-${kind}-${todayDate()}.csv डाउनलोड झाली!`, 'ok');
+    });
+  });
+
+  document.getElementById('exportBackupJsonBtn')?.addEventListener('click', () => {
+    downloadTextFile(`shramsaathi-backup-${todayDate()}.json`, exportStateJson(state), 'application/json;charset=utf-8');
+    appendAudit(state, 'डेटा बॅकअप', 'पूर्ण JSON बॅकअप डाउनलोड केला.');
+    saveState(state);
+    showToast('पूर्ण JSON बॅकअप डाउनलोड झाला!', 'ok');
+  });
+
+  document.getElementById('importBackupJsonInput')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const restored = validateAndImportStateJson(text);
+      openModal(
+        'बॅकअप रिस्टोअर करायचा का?',
+        `
+          <p>फाइलमधील डेटा सध्याच्या ब्राउझर डेटाला बदलेल:</p>
+          <ul style="font-size:0.86rem;">
+            <li>कामगार: <strong>${restored.workers.length}</strong></li>
+            <li>मालक: <strong>${restored.employers.length}</strong></li>
+            <li>करार: <strong>${restored.agreements.length}</strong></li>
+            <li>तक्रारी: <strong>${restored.complaints.length}</strong></li>
+          </ul>
+          <div style="display:flex;gap:8px;margin-top:12px;">
+            <button class="btn btn-green btn-sm" id="confirmImportBtn" type="button">होय, रिस्टोअर करा</button>
+            <button class="btn btn-outline btn-sm" id="cancelImportBtn" type="button">रद्द करा</button>
+          </div>
+        `
+      );
+      document.getElementById('cancelImportBtn')?.addEventListener('click', closeModal);
+      document.getElementById('confirmImportBtn')?.addEventListener('click', () => {
+        state = restored;
+        appendAudit(state, 'डेटा रिस्टोअर', `JSON बॅकअप (${file.name}) रिस्टोअर केला.`);
+        saveState(state);
+        closeModal();
+        showToast('बॅकअप यशस्वीरीत्या रिस्टोअर झाला!', 'ok');
+        render();
+      });
+    } catch (err) {
+      showToast(err?.message || 'बॅकअप फाइल वाचता आली नाही.', 'err');
+    } finally {
+      e.target.value = '';
+    }
+  });
+
+  document.getElementById('waSettingsForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const raw = String(new FormData(e.target).get('whatsappNumber') || '').trim();
+    const saved = setLocalWhatsAppNumber(raw);
+    if (saved === null) {
+      return showToast('कृपया १० ते १५ अंकी वैध WhatsApp नंबर टाका (उदा. 9198XXXXXXXX).', 'err');
+    }
+    appendAudit(state, 'साइट सेटिंग', saved ? `WhatsApp नंबर स्थानिक चाचणीसाठी सेट केला (${saved}).` : 'स्थानिक WhatsApp नंबर काढला.');
+    saveState(state);
+    showToast(saved ? `WhatsApp नंबर सेव्ह झाला: ${saved}` : 'WhatsApp नंबर काढला (share mode सुरू).', 'ok');
     render();
+  });
+
+  document.getElementById('testWaLinkBtn')?.addEventListener('click', () => openWhatsAppOfficialOrInfo());
+
+  document.getElementById('resetDemoBtn')?.addEventListener('click', () => {
+    openModal(
+      'डेमो डेटा रीसेट करायचा का?',
+      `
+        <p>यामुळे या ब्राउझरमध्ये जोडलेल्या सर्व नोंदी पुसून मूळ नमुना डेटा परत येईल. आधी <strong>पूर्ण बॅकअप (JSON)</strong> घेणे योग्य ठरेल.</p>
+        <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-danger btn-sm" id="confirmResetDemoBtn">होय, रीसेट करा</button>
+          <button type="button" class="btn btn-outline btn-sm" id="cancelResetDemoBtn">रद्द करा</button>
+        </div>
+      `
+    );
+    document.getElementById('cancelResetDemoBtn')?.addEventListener('click', closeModal);
+    document.getElementById('confirmResetDemoBtn')?.addEventListener('click', () => {
+      state = resetState();
+      closeModal();
+      showToast('पायलट डेमो डेटा मूळ स्थितीत रीसेट केला.', 'ok');
+      render();
+    });
+  });
+
+  document.getElementById('adminUnlockForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const entered = String(new FormData(e.target).get('pin') || '').trim();
+    if (entered === getAdminPin()) {
+      ui.adminUnlocked = true;
+      sessionStorage.setItem('sss_admin_unlocked', '1');
+      showToast('प्रशासन पॅनेल अनलॉक झाले!', 'ok');
+      render();
+    } else {
+      showToast('चुकीचा Admin PIN. कृपया तपासा.', 'err');
+    }
+  });
+
+  document.getElementById('adminLockBtn')?.addEventListener('click', () => {
+    ui.adminUnlocked = false;
+    sessionStorage.removeItem('sss_admin_unlocked');
+    showToast('प्रशासन पॅनेल लॉक केले.', 'ok');
+    render();
+  });
+
+  document.getElementById('adminChangePinForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const newPin = String(new FormData(e.target).get('newPin') || '').trim();
+    if (setAdminPin(newPin)) {
+      appendAudit(state, 'प्रशासक (Admin)', 'प्रशासक PIN बदलला.');
+      saveState(state);
+      showToast('नवीन प्रशासक PIN सुरक्षित सेव्ह झाला!', 'ok');
+      e.target.reset();
+    } else {
+      showToast('कृपया फक्त ४ ते ८ अंकी PIN टाका.', 'err');
+    }
   });
 
   document.getElementById('copyProposalBtn')?.addEventListener('click', () => copyText(GOVT_PROPOSAL_TEXT));
@@ -2418,12 +3187,44 @@ Code on Wages, 2019 व लागू कामगार कायद्यान
 document.querySelectorAll('.nav-btn, .mnav-btn').forEach((btn) => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 });
-document.getElementById('brandHomeBtn')?.addEventListener('click', () => switchTab('home'));
+const brandBtn = document.getElementById('brandHomeBtn');
+brandBtn?.addEventListener('click', () => switchTab('home'));
+brandBtn?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    switchTab('home');
+  }
+});
 document.getElementById('topSosBtn')?.addEventListener('click', triggerSosModal);
 document.getElementById('assistantBtn')?.addEventListener('click', showAssistantModal);
 document.getElementById('modalCloseBtn')?.addEventListener('click', closeModal);
 modalEl?.addEventListener('click', (e) => {
   if (e.target === modalEl) closeModal();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && modalEl && !modalEl.classList.contains('hidden')) {
+    closeModal();
+  }
+});
+
+// PWA install prompt support
+const installBtn = document.getElementById('installPwaBtn');
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  installBtn?.classList.remove('hidden');
+});
+installBtn?.addEventListener('click', async () => {
+  if (!deferredInstallPrompt) return;
+  deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice.catch(() => {});
+  deferredInstallPrompt = null;
+  installBtn.classList.add('hidden');
+});
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  installBtn?.classList.add('hidden');
+  showToast('श्रमसाथी सुरक्षा अ‍ॅप इन्स्टॉल झाले!', 'ok');
 });
 
 document.getElementById('stateSelector')?.addEventListener('change', (e) => {
@@ -2452,7 +3253,7 @@ if ('serviceWorker' in navigator) {
     refreshing = true;
     window.location.reload();
   });
-  navigator.serviceWorker.register('./sw.js?v=3.2.3').then((reg) => {
+  navigator.serviceWorker.register('./sw.js?v=3.4.0').then((reg) => {
     reg.update().catch(() => {});
   }).catch(() => {});
 }

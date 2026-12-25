@@ -976,3 +976,272 @@ th {
   border-color: var(--saffron);
 }
 
+.hidden {
+  display: none !important;
+}
+
+.btn-whatsapp {
+  background: #16A34A;
+  color: #fff;
+  text-decoration: none;
+}
+
+.btn-whatsapp:hover {
+  background: #15803D;
+}
+
+.btn-install {
+  background: var(--gold);
+  color: var(--navy-dark);
+}
+
+.btn-install:hover {
+  background: #FDE047;
+}
+
+a.btn {
+  text-decoration: none;
+}
+
+.filter-bar {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+@media (min-width: 640px) {
+  .filter-bar {
+    grid-template-columns: 1.4fr 1fr 1fr;
+  }
+}
+
+.filter-bar input,
+.filter-bar select {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1.5px solid #D1D5DB;
+  border-radius: 9px;
+  font-size: 0.86rem;
+  font-family: inherit;
+  background: #fff;
+}
+
+.filter-bar input:focus,
+.filter-bar select:focus {
+  outline: none;
+  border-color: var(--saffron);
+}
+
+.status-grid {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+@media (min-width: 640px) {
+  .status-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.status-pill-card {
+  background: #F8FAFC;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 0.82rem;
+}
+
+.status-pill-card strong {
+  display: block;
+  color: var(--navy);
+  margin-bottom: 2px;
+}
+
+.location-result {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: #F0FDF4;
+  border: 1.5px solid #86EFAC;
+  border-radius: 10px;
+  font-size: 0.84rem;
+}
+
+.site-footer {
+  max-width: 1120px;
+  margin: 8px auto 0;
+  padding: 16px 14px 20px;
+  border-top: 2px solid #E5E7EB;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.footer-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.footer-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.76rem;
+  color: #6B7280;
+}
+
+@media print {
+  .topbar, .mobile-nav, .site-footer, .toast-container, .modal-close {
+    display: none !important;
+  }
+  body {
+    background: #fff;
+    padding: 0;
+  }
+  .modal-backdrop {
+    position: static;
+    background: none;
+    padding: 0;
+  }
+  .modal-card {
+    max-width: 100%;
+    max-height: none;
+    box-shadow: none;
+    border: 1px solid #ccc;
+  }
+}
+
+/* v3.4.0: Helplines Strip, Demo Notice, Assistant Chat & Admin PIN Lock */
+.helpline-strip {
+  background: linear-gradient(135deg, #FEF2F2 0%, #FFF7ED 100%);
+  border: 1.5px solid #FCA5A5;
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+}
+
+.helpline-strip-title {
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: #991B1B;
+  margin-bottom: 8px;
+}
+
+.helpline-pills {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.helpline-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  background: #FFFFFF;
+  border: 1px solid #FECACA;
+  border-radius: 10px;
+  text-decoration: none;
+  color: var(--navy);
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.helpline-pill:hover {
+  transform: translateY(-1px);
+  border-color: #DC2626;
+}
+
+.helpline-pill-num {
+  font-size: 1rem;
+  font-weight: 800;
+  color: #DC2626;
+}
+
+.helpline-pill-lbl {
+  font-size: 0.74rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.demo-disclaimer-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  background: #EFF6FF;
+  border: 1px solid #BFDBFE;
+  border-radius: 10px;
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  font-size: 0.82rem;
+  color: #1E3A8A;
+}
+
+.asst-chat-box {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 10px;
+  padding: 10px;
+  max-height: 240px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.asst-msg {
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 0.86rem;
+  line-height: 1.45;
+  max-width: 92%;
+}
+
+.asst-msg-bot {
+  background: #FFFFFF;
+  border: 1px solid #CBD5E1;
+  align-self: flex-start;
+  color: #0F172A;
+}
+
+.asst-msg-user {
+  background: #0F2942;
+  color: #FFFFFF;
+  align-self: flex-end;
+}
+
+.asst-input-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.asst-input-row input {
+  flex: 1;
+  padding: 9px 12px;
+  border: 1.5px solid #CBD5E1;
+  border-radius: 8px;
+  font-size: 0.9rem;
+}
+
+.file-btn-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.admin-lock-box {
+  max-width: 520px;
+  margin: 12px auto;
+  text-align: left;
+}
+

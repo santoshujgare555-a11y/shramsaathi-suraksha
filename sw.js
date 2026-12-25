@@ -1,12 +1,13 @@
-const CACHE_NAME = 'shramsaathi-suraksha-v3.2.3';
+const CACHE_NAME = 'shramsaathi-suraksha-v3.4.0';
 const ASSETS = [
   './',
   './index.html',
-  './css/styles.css?v=3.2.3',
+  './css/styles.css?v=3.4.0',
+  './js/config.js?v=3.4.0',
   './js/i18n.js',
   './js/data.js',
   './js/storage.js',
-  './js/app.js?v=3.2.3',
+  './js/app.js?v=3.4.0',
   './manifest.webmanifest',
   './assets/app-logo.jpg',
   './assets/logo.svg',
@@ -27,9 +28,15 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Network-first so online users always get the latest update immediately; cache fallback for offline PWA
+// Network-first so online users always get the latest update immediately; safe cache fallback for offline PWA
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  const reqUrl = new URL(event.request.url);
+  if (reqUrl.origin !== self.location.origin) return;
+
+  const isNav = event.request.mode === 'navigate'
+    || (event.request.headers.get('accept') || '').includes('text/html');
+
   event.respondWith(
     fetch(event.request)
       .then((res) => {
@@ -39,6 +46,10 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(event.request).then((c) => c || caches.match('./index.html')))
+      .catch(() => caches.match(event.request).then((cached) => {
+        if (cached) return cached;
+        if (isNav) return caches.match('./index.html');
+        return new Response('Offline', { status: 503, statusText: 'Offline' });
+      }))
   );
 });
