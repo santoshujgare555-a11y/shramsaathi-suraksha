@@ -2045,6 +2045,16 @@ function renderAdmin() {
                 <strong>डेटा साठवण</strong>
                 <span style="color:var(--navy);font-weight:700;">स्थानिक डिव्हाइस (localStorage)</span>
               </div>
+              <div class="status-pill-card">
+                <strong>WhatsApp क्लाउड बॉट (Render 24/7)</strong>
+                ${st.agentConfigured
+                  ? `<span id="botLiveStatusTxt" style="color:var(--green);font-weight:700;">जोडलेला ✓</span>
+                     <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
+                       <button class="btn btn-sm btn-outline" type="button" id="checkBotHealthBtn">🔄 सर्व्हर तपासा</button>
+                       <a class="btn btn-sm btn-outline" href="${esc(SITE_CONFIG.whatsappAgentUrl)}/admin" target="_blank" rel="noopener noreferrer">बॉट Admin ↗</a>
+                     </div>`
+                  : '<span style="color:var(--amber);font-weight:700;">सेट केलेले नाही</span>'}
+              </div>
             </div>
 
             <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
@@ -3125,6 +3135,27 @@ Code on Wages, 2019 व लागू कामगार कायद्यान
 
   document.getElementById('testWaLinkBtn')?.addEventListener('click', () => openWhatsAppOfficialOrInfo());
 
+  document.getElementById('checkBotHealthBtn')?.addEventListener('click', async () => {
+    const statusEl = document.getElementById('botLiveStatusTxt');
+    const url = `${SITE_CONFIG.whatsappAgentUrl}/health`;
+    if (statusEl) statusEl.textContent = 'तपासत आहे...';
+    try {
+      const resp = await fetch(url, { cache: 'no-store' });
+      const data = await resp.json();
+      if (data && data.ok) {
+        const msg = `लाईव्ह ✓ (Token: ${data.token_configured ? '✓' : '✗'}, Signature: ${data.signature_enforced ? '✓' : '✗'}, Alert: ${data.alert_phone_configured ? '✓' : '✗'})`;
+        if (statusEl) statusEl.textContent = msg;
+        showToast('Render WhatsApp सर्व्हर लाईव्ह आहे!', 'ok');
+      } else {
+        if (statusEl) statusEl.textContent = 'प्रतिसाद अपूर्ण';
+        showToast('सर्व्हर तपासणी पूर्ण झाली नाही.', 'err');
+      }
+    } catch {
+      if (statusEl) statusEl.textContent = 'स्लीप मोड / संपर्क त्रुटी (पुन्हा दाबा)';
+      showToast('Render सर्व्हर जागा होत आहे किंवा संपर्क होऊ शकला नाही.', 'err');
+    }
+  });
+
   document.getElementById('resetDemoBtn')?.addEventListener('click', () => {
     openModal(
       'डेमो डेटा रीसेट करायचा का?',
@@ -3253,7 +3284,7 @@ if ('serviceWorker' in navigator) {
     refreshing = true;
     window.location.reload();
   });
-  navigator.serviceWorker.register('./sw.js?v=3.4.0').then((reg) => {
+  navigator.serviceWorker.register('./sw.js?v=3.4.1').then((reg) => {
     reg.update().catch(() => {});
   }).catch(() => {});
 }

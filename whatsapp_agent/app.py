@@ -701,6 +701,24 @@ class WebhookHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path in ("/", "/index.html"):
+            web_url = html.escape(get_web_app_url())
+            landing = f"""<!doctype html>
+<html lang="mr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ShramSaathi Suraksha — WhatsApp Cloud API Agent</title>
+<style>body{{font-family:system-ui,sans-serif;max-width:680px;margin:2rem auto;padding:1rem;background:#f8fafc;color:#0f172a;}}
+.card{{background:#fff;border:1px solid #cbd5e1;border-radius:12px;padding:20px;box-shadow:0 4px 12px rgba(0,0,0,.04);}}
+.btn{{display:inline-block;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:700;margin-right:8px;margin-top:8px;}}
+.primary{{background:#0f2942;color:#fff;}}.green{{background:#16a34a;color:#fff;}}</style></head>
+<body><div class="card">
+<h2>🛡️ श्रमसाथी सुरक्षा (S.S.S.) — WhatsApp AI Agent Live</h2>
+<p>हा WhatsApp Cloud API सर्व्हर २४/७ कार्यान्वित आहे.</p>
+<p><a class="btn primary" href="{web_url}">🌐 मुख्य वेब अ‍ॅप उघडा</a>
+<a class="btn green" href="/health">✅ सर्व्हर स्टेटस (/health)</a></p>
+</div></body></html>"""
+            self._send_html(landing)
+            return
+
         if parsed.path == "/health":
             info = {
                 "ok": True,
@@ -711,6 +729,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
             }
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
+            self.send_header("Access-Control-Allow-Origin", "*")
             self.end_headers()
             self.wfile.write(json.dumps(info).encode("utf-8"))
             return

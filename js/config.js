@@ -7,12 +7,12 @@
  * links and in-app guidance instead of showing a fake/test phone number.
  */
 export const SITE_CONFIG = {
-  version: '3.4.0',
+  version: '3.4.1',
   siteUrl: 'https://santoshujgare555-a11y.github.io/shramsaathi-suraksha/',
   // Official WhatsApp Business number (digits only, e.g. '9198XXXXXXXX'). Empty = not yet live.
   whatsappNumber: '',
-  // Optional deployed WhatsApp Agent base URL (e.g. 'https://sss-agent.onrender.com').
-  whatsappAgentUrl: '',
+  // Deployed 24/7 WhatsApp Cloud API Agent base URL on Render.
+  whatsappAgentUrl: 'https://shramsaathi-suraksha.onrender.com',
   // Future Phase 3 (Supabase Auth + PostgreSQL RLS) placeholders.
   supabaseUrl: '',
   supabaseAnonKey: '',

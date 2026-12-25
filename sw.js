@@ -1,13 +1,13 @@
-const CACHE_NAME = 'shramsaathi-suraksha-v3.4.0';
+const CACHE_NAME = 'shramsaathi-suraksha-v3.4.1';
 const ASSETS = [
   './',
   './index.html',
-  './css/styles.css?v=3.4.0',
-  './js/config.js?v=3.4.0',
+  './css/styles.css?v=3.4.1',
+  './js/config.js?v=3.4.1',
   './js/i18n.js',
   './js/data.js',
   './js/storage.js',
-  './js/app.js?v=3.4.0',
+  './js/app.js?v=3.4.1',
   './manifest.webmanifest',
   './assets/app-logo.jpg',
   './assets/logo.svg',
